@@ -466,6 +466,7 @@ def _stop_snippet(prozessliste: str, pfade: list[str], *,
         f'JPEGDROP_STOP_TIMEOUT="{timeout_sekunden}"\nexport JPEGDROP_STOP_TIMEOUT\n'
         'KILL_LOG="$(mktemp)"\ntrap \'rm -f "$KILL_LOG"\' EXIT\n'
         f"ps() {{ if [ \"${{1:-}}\" = \"-p\" ]; then {lebend_status}; fi; "
+        'if [ -s "$KILL_LOG" ]; then return 0; fi; '
         f"cat <<LISTE\n{prozessliste}\nLISTE\n}}\n"
         'kill() { if [ "$1" = "-0" ]; then ' + lebend_status + '; fi; '
         + kill_status + '; }\n'
@@ -478,7 +479,7 @@ def _stop_snippet(prozessliste: str, pfade: list[str], *,
 def _stop_instances(prozessliste: str, pfade: list[str]) -> list[str]:
     """Normalfall: Die getroffenen Prozesse enden nach dem Signal."""
     snippet = _stop_snippet(prozessliste, pfade)
-    proc = subprocess.run(["bash", "-c", snippet], capture_output=True,
+    proc = subprocess.run(["/bin/bash", "-c", snippet], capture_output=True,
                           text=True, timeout=60)
     assert proc.returncode == 0, proc.stderr
     return [z.split(":", 1)[1] for z in proc.stdout.splitlines()
@@ -577,7 +578,7 @@ def test_installationsskript_beendet_sich_nicht_selbst():
 def test_nicht_beendbarer_prozess_bricht_vor_dem_austausch_ab():
     liste = f"  702 python3 python3 {INSTALLIERT}"
     snippet = _stop_snippet(liste, [INSTALLIERT], kill_verweigert=True)
-    proc = subprocess.run(["bash", "-c", snippet], capture_output=True,
+    proc = subprocess.run(["/bin/bash", "-c", snippet], capture_output=True,
                           text=True, timeout=20)
     assert proc.returncode != 0, proc.stdout
     assert "konnte nicht beendet werden" in proc.stderr, proc.stderr
@@ -585,6 +586,7 @@ def test_nicht_beendbarer_prozess_bricht_vor_dem_austausch_ab():
 
 
 CLI_INSTALLIERT = "/Applications/JPEGdrop.app/Contents/Resources/jpegdrop.py"
+CLEANUP_INSTALLIERT = "/Applications/JPEGdrop.app/Contents/Resources/app/job_cleanup.py"
 
 
 def _uebergebene_pfade() -> list[str]:
@@ -629,6 +631,24 @@ def test_laufende_konvertierung_wird_mitbeendet():
     assert _stop_instances(liste, pfade) == ["801"]
 
 
+def test_installer_erfasst_auftragsbereinigung_in_allen_drei_ausgaben():
+    pfade = _uebergebene_pfade()
+    cleanup_pfade = [
+        CLEANUP_INSTALLIERT,
+        str(REPO / "JPEGdrop.app/Contents/Resources/app/job_cleanup.py"),
+        str(REPO / "app/job_cleanup.py"),
+    ]
+    assert [pfad for pfad in pfade if pfad.endswith("/job_cleanup.py")] == cleanup_pfade
+    liste = "\n".join([
+        f"  {pid} python3 /usr/bin/python3 -I -B {pfad} {'a' * 32} /tmp/inputs.json"
+        for pid, pfad in enumerate(cleanup_pfade, 811)
+    ] + [
+        f"  814 python3 /usr/bin/python3 /tmp/pruefen.py {CLEANUP_INSTALLIERT}",
+        "  815 python3 /usr/bin/python3 -I -B /anderer-klon/app/job_cleanup.py",
+    ])
+    assert _stop_instances(liste, pfade) == ["811", "812", "813"]
+
+
 def test_installation_bricht_ab_wenn_ein_prozess_nicht_endet():
     """`kill` schickt nur SIGTERM und kehrt sofort zurueck.
 
@@ -638,7 +658,7 @@ def test_installation_bricht_ab_wenn_ein_prozess_nicht_endet():
     liste = f"  901 python3 python3 {CLI_INSTALLIERT}"
     snippet = _stop_snippet(liste, [CLI_INSTALLIERT], bleibt_am_leben=True,
                             timeout_sekunden="1")
-    proc = subprocess.run(["bash", "-c", snippet], capture_output=True,
+    proc = subprocess.run(["/bin/bash", "-c", snippet], capture_output=True,
                           text=True, timeout=60)
     assert proc.returncode != 0, proc.stdout
     assert "901" in proc.stderr, proc.stderr
@@ -650,13 +670,14 @@ def test_ohne_treffer_wird_nicht_gewartet():
     liste = "  999 python3 /usr/bin/python3 /ganz/woanders/app/menu_app.py"
     snippet = _stop_snippet(liste, [INSTALLIERT], bleibt_am_leben=True,
                             timeout_sekunden="60")
-    proc = subprocess.run(["bash", "-c", snippet], capture_output=True,
+    proc = subprocess.run(["/bin/bash", "-c", snippet], capture_output=True,
                           text=True, timeout=20)
     assert proc.returncode == 0, proc.stderr
 
 
 def _actual_stop_run(prozessliste: str, *, timeout: str,
-                     bleibt_am_leben: bool) -> subprocess.CompletedProcess:
+                     bleibt_am_leben: bool,
+                     nachlauf: str = "", endet_vor_signal: bool = False) -> subprocess.CompletedProcess:
     """Den echten STOP_TIMEOUT-/Funktions-/Aufrufblock aus install.sh ausfuehren."""
     quelle = INSTALL.read_text(encoding="utf-8")
     start = quelle.index('STOP_TIMEOUT="${JPEGDROP_STOP_TIMEOUT:-10}"')
@@ -666,15 +687,19 @@ def _actual_stop_run(prozessliste: str, *, timeout: str,
     snippet = (
         "set -euo pipefail\n"
         'DESTINATION="/Applications/JPEGdrop.app"\nAPP="JPEGdrop.app"\n'
+        'SNAPSHOT_LOG="$(mktemp)"\ntrap \'rm -f "$SNAPSHOT_LOG"\' EXIT\n'
         f"ps() {{ if [ \"${{1:-}}\" = \"-p\" ]; then {lebt}; fi; "
+        f"if [ -s \"$SNAPSHOT_LOG\" ]; then cat <<'NACHLAUF'\n{nachlauf}\nNACHLAUF\nreturn; fi\n"
+        'printf "1\\n" > "$SNAPSHOT_LOG"\n'
         f"cat <<'LISTE'\n{prozessliste}\nLISTE\n}}\n"
-        'kill() { if [ "$1" = "-0" ]; then ' + lebt + '; fi; return 0; }\n'
+        'kill() { if [ "$1" = "-0" ]; then ' + lebt + '; fi; '
+        + ('return 1' if endet_vor_signal else 'return 0') + '; }\n'
         'sleep() { :; }\n'
         f"{block}\n"
         'echo INSTALL_CONTINUES\n'
     )
     return subprocess.run(
-        ["bash", "-c", snippet],
+        ["/bin/bash", "-c", snippet],
         cwd=REPO,
         capture_output=True,
         text=True,
@@ -686,11 +711,40 @@ def _actual_stop_run(prozessliste: str, *, timeout: str,
 def test_actual_call_site_propagates_stop_failure():
     """Die echte Aufrufstelle darf den Fehler nicht mit ``|| true`` verschlucken."""
     cli = REPO / "jpegdrop.py"
-    liste = f"  910 python3 python3 {cli} --json /tmp/bild.png"
-    proc = _actual_stop_run(liste, timeout="1", bleibt_am_leben=True)
+    commands = (
+        f"{cli} --json /tmp/bild.png",
+        f"{CLEANUP_INSTALLIERT} {'a' * 32} /tmp/inputs.json",
+    )
+    for pid, command in enumerate(commands, 910):
+        liste = f"  {pid} python3 /usr/bin/python3 -I -B {command}"
+        proc = _actual_stop_run(liste, timeout="1", bleibt_am_leben=True)
+        assert proc.returncode != 0, (command, proc.stdout)
+        assert "INSTALL_CONTINUES" not in proc.stdout
+        assert str(pid) in proc.stderr, proc.stderr
+
+
+def test_installation_prueft_nachlauf_wenn_alle_prozesse_vor_dem_signal_enden():
+    app = f"  912 JPEGdrop {NATIVE_INSTALLIERT}"
+    helper = f"  913 python3 /usr/bin/python3 -I -B {CLEANUP_INSTALLIERT} {'a' * 32} /tmp/inputs.json"
+    for nachlauf in ("", helper):
+        proc = _actual_stop_run(app, timeout="1", bleibt_am_leben=False,
+                                nachlauf=nachlauf, endet_vor_signal=True)
+        assert "unbound variable" not in proc.stderr, proc.stderr
+        if nachlauf:
+            assert proc.returncode != 0, proc.stdout
+            assert "weitere JPEGdrop-Prozesse aufgetaucht: 913" in proc.stderr
+        else:
+            assert proc.returncode == 0, proc.stderr
+            assert "INSTALL_CONTINUES" in proc.stdout
+
+
+def test_installation_bricht_bei_erst_waehrend_des_stopps_gestartetem_cleanup_ab():
+    app = f"  912 JPEGdrop {NATIVE_INSTALLIERT}"
+    helper = f"  913 python3 /usr/bin/python3 -I -B {CLEANUP_INSTALLIERT} {'a' * 32} /tmp/inputs.json"
+    proc = _actual_stop_run(app, timeout="1", bleibt_am_leben=False, nachlauf=helper)
     assert proc.returncode != 0, proc.stdout
     assert "INSTALL_CONTINUES" not in proc.stdout
-    assert "910" in proc.stderr, proc.stderr
+    assert "913" in proc.stderr, proc.stderr
 
 
 def test_invalid_stop_timeout_is_normalized_before_any_signal():

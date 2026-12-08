@@ -119,15 +119,15 @@ ditto "$APP" "$STAGED"
 #   2. Der native Starter muss mit seinem exakten Bundle-Pfad laufen; bei
 #      Python muss der Skriptpfad ein eigenstaendiges Argument sein. Ein Editor
 #      oder ein fremdes Werkzeug mit demselben Pfad wird nicht getroffen.
-#   3. Gesucht wird auch der Pfad der KONVERTIER-CLI (jpegdrop.py). Die
-#      Menueleisten-App startet sie fuer jeden Drop als eigenen Prozess; deren
-#      Argumentliste nennt jpegdrop.py, nicht menu_app.py. Ohne diesen Eintrag
-#      lief eine Konvertierung weiter, waehrend ihr Bundle ausgetauscht wurde.
+#   3. Die Konvertierung (jpegdrop.py) und die Auftragsbereinigung
+#      (job_cleanup.py) laufen in eigenen Prozessen. Ihre Skriptpfade muessen
+#      ebenfalls erfasst werden, bevor das Bundle ausgetauscht werden darf.
 #   4. Nach dem Signal wird auf das tatsaechliche Ende gewartet. `kill` schickt
 #      nur SIGTERM und kehrt sofort zurueck — der Austausch waere sonst wieder
 #      ein Rennen gegen einen noch laufenden Prozess. Endet einer nicht
 #      innerhalb der Frist, bricht die Installation ab, statt ihm das Bundle
-#      unter den Fuessen wegzuziehen.
+#      unter den Fuessen wegzuziehen. Die letzte Inventur erfasst Aufraeumhelfer,
+#      die erst beim Beenden der App gestartet wurden.
 STOP_TIMEOUT="${JPEGDROP_STOP_TIMEOUT:-10}"   # Sekunden; fuer Tests umstellbar
 case "$STOP_TIMEOUT" in
   ''|*[!0-9]*)
@@ -139,10 +139,9 @@ if [ "$STOP_TIMEOUT" -lt 1 ]; then
   echo "HINWEIS: JPEGDROP_STOP_TIMEOUT muss mindestens 1 sein; verwende 1s." >&2
   STOP_TIMEOUT=1
 fi
-stop_repo_instances() {
-  local snapshot pid executable command script_path wartezeit kill_fehler
-  local -a getroffen=() offen=()
-  snapshot="$(ps -axo pid=,ucomm=,command=)"
+repo_instance_pids() {
+  local snapshot pid executable command script_path
+  snapshot="$(ps -axo pid=,ucomm=,command=)" || return 1
   while read -r pid executable command; do
     # Den eigenen Prozess nie beenden: je nach Aufrufart koennen die gesuchten
     # Pfade auch in der Argumentliste dieses Skripts auftauchen.
@@ -178,42 +177,59 @@ stop_repo_instances() {
           ;;
       esac
       if [ "$matched" -eq 1 ]; then
-        kill_fehler=""
-        if ! kill_fehler="$(kill "$pid" 2>&1)"; then
-          # Ein Prozess kann zwischen ps-Snapshot und kill regulär enden.
-          # Existiert die PID dagegen weiterhin, fehlt typischerweise die
-          # Berechtigung (anderer Benutzer/root): Dann darf die Installation
-          # nicht so tun, als sei die Instanz beendet.
-          if ps -p "$pid" -o pid= >/dev/null 2>&1; then
-            echo "FEHLER: JPEGdrop-Prozess $pid konnte nicht beendet werden." >&2
-            [ -n "$kill_fehler" ] && echo "  $kill_fehler" >&2
-            return 1
-          fi
-          break
-        fi
-        getroffen+=("$pid")
+        printf '%s\n' "$pid"
         break
       fi
     done
   done <<< "$snapshot"
+}
 
-  if [ "${#getroffen[@]}" -eq 0 ]; then
+stop_repo_instances() {
+  local pids pid kill_fehler wartezeit
+  local -a getroffen=() offen=()
+  pids="$(repo_instance_pids "$@")" || return 1
+  if [ -z "$pids" ]; then
     return 0
   fi
+  while IFS= read -r pid; do
+    if ! kill_fehler="$(kill "$pid" 2>&1)"; then
+      # Ein Prozess kann zwischen ps-Snapshot und kill regulär enden.
+      # Existiert die PID dagegen weiterhin, fehlt typischerweise die
+      # Berechtigung (anderer Benutzer/root): Dann darf die Installation
+      # nicht so tun, als sei die Instanz beendet.
+      if ps -p "$pid" -o pid= >/dev/null 2>&1; then
+        echo "FEHLER: JPEGdrop-Prozess $pid konnte nicht beendet werden." >&2
+        [ -n "$kill_fehler" ] && echo "  $kill_fehler" >&2
+        return 1
+      fi
+      continue
+    fi
+    getroffen+=("$pid")
+  done <<< "$pids"
+
   # In 0,2-s-Schritten nachsehen, wer schon weg ist (`kill -0` sendet kein
   # Signal, es prueft nur, ob der Prozess noch existiert).
   wartezeit=0
   while :; do
     offen=()
-    for pid in "${getroffen[@]}"; do
-      if kill -0 "$pid" 2>/dev/null; then
-        offen+=("$pid")
-      elif ps -p "$pid" -o pid= >/dev/null 2>&1; then
-        echo "FEHLER: Status von JPEGdrop-Prozess $pid ist nicht pruefbar." >&2
+    # Bash 3.2 behandelt ein leeres Array mit set -u als nicht gesetzt.
+    if [ "${#getroffen[@]}" -ne 0 ]; then
+      for pid in "${getroffen[@]}"; do
+        if kill -0 "$pid" 2>/dev/null; then
+          offen+=("$pid")
+        elif ps -p "$pid" -o pid= >/dev/null 2>&1; then
+          echo "FEHLER: Status von JPEGdrop-Prozess $pid ist nicht pruefbar." >&2
+          return 1
+        fi
+      done
+    fi
+    if [ "${#offen[@]}" -eq 0 ]; then
+      pids="$(repo_instance_pids "$@")" || return 1
+      if [ -n "$pids" ]; then
+        echo "FEHLER: Beim Beenden sind weitere JPEGdrop-Prozesse aufgetaucht: ${pids//$'\n'/ }" >&2
+        echo "  Abwarten oder die Prozesse beenden, dann erneut installieren." >&2
         return 1
       fi
-    done
-    if [ "${#offen[@]}" -eq 0 ]; then
       return 0
     fi
     if [ "$wartezeit" -ge "$((STOP_TIMEOUT * 5))" ]; then
@@ -223,7 +239,7 @@ stop_repo_instances() {
     wartezeit=$((wartezeit + 1))
   done
   echo "FEHLER: Diese JPEGdrop-Prozesse laufen nach ${STOP_TIMEOUT}s noch: ${offen[*]}" >&2
-  echo "  Vermutlich laeuft gerade eine Konvertierung. Abwarten oder die" >&2
+  echo "  Vermutlich laeuft eine Konvertierung oder Auftragsbereinigung. Abwarten oder die" >&2
   echo "  Prozesse beenden, dann erneut installieren." >&2
   return 1
 }
@@ -231,11 +247,14 @@ stop_repo_instances \
   "$DESTINATION/Contents/MacOS/JPEGdrop" \
   "$DESTINATION/Contents/Resources/app/menu_app.py" \
   "$DESTINATION/Contents/Resources/jpegdrop.py" \
+  "$DESTINATION/Contents/Resources/app/job_cleanup.py" \
   "$PWD/$APP/Contents/MacOS/JPEGdrop" \
   "$PWD/$APP/Contents/Resources/app/menu_app.py" \
   "$PWD/$APP/Contents/Resources/jpegdrop.py" \
+  "$PWD/$APP/Contents/Resources/app/job_cleanup.py" \
   "$PWD/app/menu_app.py" \
-  "$PWD/jpegdrop.py"
+  "$PWD/jpegdrop.py" \
+  "$PWD/app/job_cleanup.py"
 /usr/bin/swift - "$STAGED" "$DESTINATION" <<'SWIFT'
 import Foundation
 

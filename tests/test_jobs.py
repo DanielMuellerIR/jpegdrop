@@ -11,11 +11,12 @@ import tempfile
 import time
 import unittest
 import threading
-from unittest.mock import patch
+from unittest.mock import Mock, call, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import jpegdrop
-from app.jobs import JobManager
+from app.job_cleanup import main as cleanup_job
+from app.jobs import Job, JobManager
 from PIL import Image
 
 SCRIPT = str(Path(jpegdrop.__file__).resolve())
@@ -221,7 +222,8 @@ raise SystemExit(jpegdrop.main())
         event_run = subprocess.run([*args, "--events", str(good), str(bad)], capture_output=True, check=False)
         events = [json.loads(line) for line in event_run.stdout.splitlines()]
         self.assertEqual([e["event"] for e in events],
-                         ["started", "image_started", "publishing", "result", "image_started", "result", "finished"])
+                         ["started", "image_started", "publishing", "publication_attempt", "published", "result",
+                          "image_started", "result", "finished"])
         self.assertEqual(event_run.returncode, 1)
         results = [e["result"] for e in events if e["event"] == "result"]
         normal = subprocess.run([*args, "--json", str(good), str(bad)], capture_output=True, check=False)
@@ -327,22 +329,23 @@ raise SystemExit(jpegdrop.main())
         self.assertTrue((self.root / "first.jpg").is_file())
         self.assertFalse((self.root / "second.jpg").exists())
 
-    def test_cancel_during_publication_finishes_the_reserved_output(self):
+    def test_cancel_during_publication_keeps_output_finished_within_grace(self):
         first, second = self.image("first.png"), self.image("second.png")
         wrapper = self.wrapper('''
 import errno, time
-original_copy = jpegdrop.shutil.copyfileobj
+original_rename = jpegdrop._rename_exclusive
 def no_links(*args): raise OSError(errno.EOPNOTSUPP, 'controlled fallback')
-def slow_copy(source, target):
-    marker = __import__('pathlib').Path(__import__('json').loads(__import__('pathlib').Path(sys.argv[-1]).read_text())[0]['source']).parent
+def slow_rename(source, target):
+    marker = target.parent
     (marker/'publishing-ready').touch()
-    while not (marker/'release').exists(): time.sleep(0.01)
-    return original_copy(source, target)
+    deadline = time.monotonic() + 4
+    while not (marker/'release').exists() and time.monotonic() < deadline: time.sleep(0.01)
+    return original_rename(source, target)
 jpegdrop.os.link = no_links
-jpegdrop.shutil.copyfileobj = slow_copy
+jpegdrop._rename_exclusive = slow_rename
 raise SystemExit(jpegdrop.main())
 ''')
-        manager = self.manager(wrapper, cancel_grace=0.05)
+        manager = self.manager(wrapper, cancel_grace=1)
         identifier = manager.submit([str(first), str(second)], SETTINGS)
         wait_for(lambda: (self.root/'publishing-ready').exists())
         manager.cancel(identifier)
@@ -357,6 +360,155 @@ raise SystemExit(jpegdrop.main())
         with Image.open(job.targets[0]) as image: image.load()
         self.assertFalse((self.root/'second.jpg').exists())
         self.assertEqual(list(self.root.glob('.jpegdrop-*')), [])
+
+    def test_publication_timeout_unblocks_next_job_without_leaving_final_name(self):
+        first, second = self.image("first.png"), self.image("second.png")
+        wrapper = self.wrapper('''
+import time
+unique_target = jpegdrop.unique_target
+def hang_before_attempt(base, name_suffix):
+    if base.name == 'first.jpg':
+        (base.parent/'publishing-ready').touch()
+        time.sleep(5)
+    return unique_target(base, name_suffix)
+jpegdrop.unique_target = hang_before_attempt
+raise SystemExit(jpegdrop.main())
+''')
+        manager = self.manager(wrapper, cancel_grace=0.1, publication_timeout=0.5)
+        manager.submit([str(first)], SETTINGS)
+        wait_for(lambda: (self.root / "publishing-ready").exists())
+        manager.submit([str(second)], SETTINGS)
+        self.assertTrue(manager.wait_idle(3))
+        first_job, second_job = manager.snapshot()[1]
+        self.assertEqual(first_job.state, "failed")
+        self.assertEqual(first_job.results[0]["error_code"], "worker_failed")
+        self.assertIn("Zeitlimit der Ausgabe", first_job.problem)
+        self.assertFalse((self.root / "first.jpg").exists())
+        self.assertEqual(second_job.targets, [str(self.root / "second.jpg")])
+        self.assertEqual(list(self.root.glob(".jpegdrop-*")), [])
+
+    def test_kill_after_atomic_link_before_receipt_reports_unconfirmed_target(self):
+        source = self.image()
+        target = source.with_suffix(".jpg")
+        wrapper = self.wrapper('''
+import time
+link = jpegdrop.os.link
+def hang_after_link(source, target):
+    link(source, target)
+    target.with_suffix('.published').touch()
+    time.sleep(5)
+jpegdrop.os.link = hang_after_link
+raise SystemExit(jpegdrop.main())
+''')
+        manager = self.manager(wrapper, cancel_grace=0.1)
+        identifier = manager.submit([str(source)], SETTINGS)
+        wait_for(lambda: target.with_suffix(".published").exists())
+        manager.cancel(identifier)
+        self.assertTrue(manager.wait_idle(3))
+        job = manager.snapshot()[1][0]
+        self.assertEqual(job.results[0]["status"], "unconfirmed")
+        self.assertEqual(job.results[0]["error_code"], "publication_unconfirmed")
+        self.assertIn("Vor dem Wiederholen den Zielordner prüfen", jpegdrop.batch_message(job.results))
+        self.assertEqual(job.targets, [])
+        with Image.open(target) as output:
+            output.load()
+        self.assertEqual(list(self.root.glob(".jpegdrop-*")), [])
+
+    def test_cancel_after_publication_keeps_output_even_if_cleanup_hangs(self):
+        source = self.image()
+        wrapper = self.wrapper('''
+import time
+unlink = jpegdrop.Path.unlink
+def slow_unlink(path, *args, **kwargs):
+    if path.name.startswith('.jpegdrop-'):
+        (path.parent/'cleanup-ready').touch()
+        time.sleep(5)
+    return unlink(path, *args, **kwargs)
+jpegdrop.Path.unlink = slow_unlink
+raise SystemExit(jpegdrop.main())
+''')
+        manager = self.manager(wrapper, cancel_grace=0.1)
+        identifier = manager.submit([str(source)], SETTINGS)
+        wait_for(lambda: (self.root / "cleanup-ready").exists())
+        manager.cancel(identifier)
+        self.assertTrue(manager.wait_idle(3))
+        job = manager.snapshot()[1][0]
+        self.assertEqual(job.targets, [str(source.with_suffix(".jpg"))])
+        self.assertEqual(job.results[0]["status"], "warning")
+        with Image.open(job.targets[0]) as image:
+            image.load()
+        self.assertEqual(list(self.root.glob(".jpegdrop-*")), [])
+
+    def test_shutdown_is_bounded_even_if_recovery_cleanup_hangs(self):
+        first, second = self.image("first.png"), self.image("second.png")
+        manager = self.manager(self.blocked_wrapper(stubborn=True), cancel_grace=0.1, cleanup_timeout=0.1)
+        popen = subprocess.Popen
+
+        def delayed_cleanup(command, **kwargs):
+            if len(command) >= 4 and Path(command[3]).name == "job_cleanup.py":
+                return popen([sys.executable, "-c", "import time; time.sleep(5)"], **kwargs)
+            return popen(command, **kwargs)
+
+        with patch("app.jobs.subprocess.Popen", side_effect=delayed_cleanup):
+            manager.submit([str(first), str(second)], SETTINGS)
+            wait_for(lambda: (self.root / "encoder-pid").exists())
+            manager.shutdown(wait=False)
+            wait_for(lambda: manager.stopped, seconds=3)
+        job = manager.snapshot()[1][0]
+        self.assertIn("nicht vollständig entfernt", job.problem)
+        self.assertEqual(job.targets, [str(first.with_suffix(".jpg"))])
+
+    def test_cleanup_continues_after_one_unlink_fails(self):
+        identifier = "a" * 32
+        blocked = self.root / f".jpegdrop-{identifier}-blocked"
+        removable = self.root / f".jpegdrop-{identifier}-removable"
+        unrelated = self.root / ".jpegdrop-other-unrelated"
+        for file in (blocked, removable, unrelated):
+            file.touch()
+        plan = self.root / "inputs.json"
+        plan.write_text(json.dumps([{"source": str(self.root / "source.png"), "output_directory": None}]))
+        unlink = Path.unlink
+
+        def selective_unlink(path, **kwargs):
+            if path == blocked:
+                raise PermissionError("fixture unlink failed")
+            return unlink(path, **kwargs)
+
+        with patch.object(Path, "iterdir", return_value=iter((blocked, removable, unrelated))), \
+                patch.object(Path, "unlink", new=selective_unlink):
+            self.assertEqual(cleanup_job(identifier, plan), 1)
+        self.assertTrue(blocked.exists())
+        self.assertFalse(removable.exists())
+        self.assertTrue(unrelated.exists())
+
+    def test_cancel_before_encoder_start_skips_cleanup(self):
+        manager = self.manager()
+        job = Job("a" * 32, 1, (str(self.root / "source.png"),), "jpeg", "hoch",
+                  output_directories=(None,), cancel_requested=True)
+        with patch("app.jobs.subprocess.Popen") as spawn, patch.object(manager, "_cleanup") as cleanup:
+            manager._run(job)
+        spawn.assert_not_called()
+        cleanup.assert_not_called()
+
+    def test_encoder_still_waiting_after_sigkill_does_not_get_a_second_grace_period(self):
+        manager = self.manager(cancel_grace=2)
+        job = Job("a" * 32, 1, (str(self.root / "source.png"),), "jpeg", "hoch")
+        process = Mock(pid=321)
+        process.poll.return_value = None
+        process.wait.side_effect = subprocess.TimeoutExpired("encoder", 2)
+        selector = Mock()
+        selector.register.side_effect = lambda *_: setattr(job, "cancel_requested", True)
+        selector.get_map.return_value = {}
+        with patch("app.jobs.subprocess.Popen", return_value=process), \
+                patch("app.jobs.selectors.DefaultSelector", return_value=selector), \
+                patch("app.jobs.time.monotonic", side_effect=[0, 0, 2, 4, 4]), \
+                patch("app.jobs.time.sleep"), patch.object(manager, "_signal_group") as send:
+            manager._run_plan(job, self.root / "inputs.json")
+        self.assertEqual(send.call_args_list, [call(process, signal.SIGTERM), call(process, signal.SIGKILL)])
+        process.wait.assert_not_called()
+        selector.close.assert_called_once()
+        process.stdout.close.assert_called_once()
+        process.stderr.close.assert_called_once()
 
     def test_cancel_stops_the_process_group_including_children(self):
         source = self.image()

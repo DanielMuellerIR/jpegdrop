@@ -192,13 +192,15 @@ bis zu 20 Aufträge können laufen oder warten. Jeder Auftrag behält die beim
 Drop gewählten Einstellungen. Ungeeignete Dateien gemischter Drops erscheinen
 als übersprungen.
 
-**Auftrag abbrechen** beendet einen Auftrag. Fertige Kopien bleiben erhalten,
-unvollständige temporäre Ausgaben werden entfernt. **Erzeugte Dateien im Finder**
-wählt vorhandene Ausgaben des gewählten Auftrags aus, auch bei Teilerfolg.
-Beim Beenden fragt die App vor dem Abbruch aktiver Aufträge und wartet auf ihre
-Encoder-Prozesse. Bei einem erzwungenen Prozessabbruch kann sie kein Aufräumen
-garantieren. Die Liste hält bis zu 50 abgeschlossene Aufträge während der
-Sitzung vor und ist nach dem Neustart leer. Große Inventare entfernen ältere
+**Auftrag abbrechen** beendet einen Auftrag. JPEGdrop gibt jedem Bild 30 Sekunden
+für das Veröffentlichen und Aufräumen. Nur fertige Kopien erhalten den Zielnamen.
+Temporäre Dateien, die sich nicht entfernen lassen, meldet die App. Der Zielordner
+muss Hardlinks oder eine atomare Umbenennung mit Schutz bestehender Dateien unterstützen.
+**Erzeugte Dateien im Finder** wählt vorhandene Ausgaben des gewählten Auftrags aus,
+auch bei Teilerfolg. Wurde die Ausgabe vor der Bestätigung unterbrochen, vor einem
+neuen Versuch den Zielordner prüfen. Beim Beenden fragt die App vor dem Abbruch aktiver Aufträge
+und gibt ihren Encodern kurz Zeit zum Anhalten. Die Liste hält bis zu 50
+abgeschlossene Aufträge während der Sitzung vor und ist nach dem Neustart leer. Große Inventare entfernen ältere
 Aufträge früher aus der Liste; der letzte Auftrag bleibt vollständig.
 
 ## Updates und Datenschutz

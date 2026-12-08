@@ -35,6 +35,7 @@ CLI sind sie Default, falls nicht überschrieben.
 from __future__ import annotations
 
 import argparse
+import ctypes
 import errno
 import io
 import json
@@ -42,8 +43,8 @@ import os
 import re
 import math
 from decimal import Decimal, InvalidOperation, localcontext
+from functools import cache
 import signal
-import shutil
 import sys
 import tempfile
 import threading
@@ -58,7 +59,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from app.input_plan import (IMAGE_EXTENSIONS, InventoryOptions, InputEntry,
                             inventory_inputs, MAX_IMAGES)
 
-__version__ = "2.12.3"
+__version__ = "2.12.5"
 
 # HEIC/HEIF-Decoder bei Pillow registrieren (für iPhone-Aufnahmen).
 # Optional gehalten: fehlt das Paket, läuft alles außer HEIC weiter.
@@ -504,21 +505,51 @@ def target_base_path(src: Path, codec: Codec, name_suffix: str,
     return parent / f"{stem}{codec.extension}"
 
 
+@cache
+def _exclusive_rename(platform: str) -> Callable[[bytes, bytes], int] | None:
+    libc = ctypes.CDLL(None, use_errno=True)
+    if platform == "darwin" and hasattr(libc, "renamex_np"):
+        rename = libc.renamex_np
+        rename.argtypes = (ctypes.c_char_p, ctypes.c_char_p, ctypes.c_uint)
+        rename.restype = ctypes.c_int
+        return lambda source, target: rename(source, target, 0x4)  # RENAME_EXCL
+    if platform.startswith("linux") and hasattr(libc, "renameat2"):
+        rename = libc.renameat2
+        rename.argtypes = (ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint)
+        rename.restype = ctypes.c_int
+        return lambda source, target: rename(-100, source, -100, target, 1)  # AT_FDCWD, RENAME_NOREPLACE
+    return None
+
+
+def _rename_exclusive(source: Path, target: Path) -> None:
+    """Benennt die fertige Datei um, ohne einen vorhandenen Namen zu ersetzen."""
+    if sys.platform == "win32":
+        os.rename(source, target)  # Unter Windows schlägt rename bei einem vorhandenen Ziel fehl.
+        return
+
+    rename = _exclusive_rename(sys.platform)
+    if rename is None:
+        raise OSError(errno.ENOTSUP, "Keine exklusive Umbenennung verfügbar", target)
+    if rename(os.fsencode(source), os.fsencode(target)) != 0:
+        error = ctypes.get_errno()
+        raise OSError(error, os.strerror(error), target)
+
+
 def publish_unique(
     temp_path: Path,
     base: Path,
     *,
-    source_fd: int | None = None,
     name_suffix: str = "",
+    on_event: Callable[[str, dict | None], None] | None = None,
 ) -> Path:
     """Veröffentlicht eine fertige Temp-Datei atomar unter einem freien Namen.
 
     ``exists()`` plus anschließendes Schreiben hat ein TOCTOU-Fenster: zwei
     App-Worker konnten denselben Namen wählen und sich überschreiben. Der
     Hardlink entsteht dagegen atomar und schlägt bei einem bereits belegten
-    Ziel fehl. Dann wird einfach der nächste Zählername probiert. Wo ein
-    Dateisystem keine Hardlinks erlaubt, übernimmt O_EXCL dieselbe Reservierung.
-    Temp-Datei und Ziel liegen bewusst im selben Verzeichnis.
+    Ziel fehl. Dann wird der nächste Zählername probiert. Ohne Hardlinks
+    übernimmt eine exklusive Umbenennung der fertigen Datei. Beide Pfade
+    veröffentlichen die Datei in einem Schritt; Teilkopien bleiben temporär.
     """
     hardlink_supported = True
     unsupported_link_errors = {
@@ -530,48 +561,24 @@ def publish_unique(
     }
     while True:
         candidate = unique_target(base, name_suffix)
-        if hardlink_supported:
-            try:
-                os.link(temp_path, candidate)
-                return candidate
-            except FileExistsError:
-                # Ein anderer Prozess war zwischen unique_target() und os.link()
-                # schneller. Neu zählen, ohne dessen Ausgabe anzufassen.
+        publish = os.link if hardlink_supported else _rename_exclusive
+        # Ab hier kann ein harter Abbruch eine vollständige Datei ohne
+        # Bestätigung hinterlassen. Die Namenssuche davor kann das nicht.
+        if on_event is not None:
+            on_event("publication_attempt", {"active": True})
+        try:
+            publish(temp_path, candidate)
+        except OSError as exc:
+            if on_event is not None:
+                on_event("publication_attempt", {"active": False})
+            if isinstance(exc, FileExistsError):
+                # Ein anderer Prozess war schneller. Ohne Überschreiben neu zählen.
                 continue
-            except OSError as exc:
-                if exc.errno not in unsupported_link_errors:
-                    raise
+            if hardlink_supported and exc.errno in unsupported_link_errors:
                 hardlink_supported = False
-
-        # Manche externen bzw. Netz-Dateisysteme erlauben keine Hardlinks.
-        # O_EXCL reserviert auch dort atomar; in diese eigene Reservation wird
-        # die bereits vollständig codierte Datei kopiert.
-        try:
-            target_fd = os.open(
-                candidate, os.O_WRONLY | os.O_CREAT | os.O_EXCL, publish_mode()
-            )
-        except FileExistsError:
-            continue
-        try:
-            # _process_one oeffnet die Temp-Datei, bevor sie ihren endgueltigen
-            # (moeglicherweise schreibgeschuetzten) Modus bekommt. Der Fallback
-            # liest ueber diesen Deskriptor statt den Pfad erneut zu oeffnen.
-            with os.fdopen(target_fd, "wb") as target:
-                source_handle = (
-                    os.fdopen(os.dup(source_fd), "rb")
-                    if source_fd is not None
-                    else temp_path.open("rb")
-                )
-                source_handle.seek(0)
-                with source_handle as source:
-                    shutil.copyfileobj(source, target)
-                    target.flush()
-                    os.fsync(target.fileno())
-        except BaseException:
-            try:
-                candidate.unlink(missing_ok=True)
-            except OSError:
-                pass
+                continue
+            if not hardlink_supported and exc.errno in unsupported_link_errors | {errno.ENOSYS, errno.EINVAL}:
+                raise OSError(exc.errno, "Der Zielordner unterstützt keine atomare Veröffentlichung ohne Überschreiben", candidate) from exc
             raise
         return candidate
 
@@ -900,14 +907,10 @@ def _process_one(
         # waere fuer uns selbst nicht mehr lesbar, und schon Pillow oeffnet sie
         # zum Schreiben mit Lesezugriff. Deshalb den gedachten Wert erzwingen;
         # den endgueltigen Modus bekommt erst die veroeffentlichte Datei.
-        source_fd: int | None = None
         try:
             temp_path.chmod(0o600)
             encode_with_limit(img, temp_path, codec, preset_name, fixed_quality, options, result, on_event)
-            # Vor einem eventuell sehr restriktiven Endmodus lesbar oeffnen.
-            # Der offene Deskriptor versorgt den O_EXCL-Kopierfallback auch
-            # dann noch, wenn der Pfad danach nur schreibbar ist.
-            source_fd = os.open(temp_path, os.O_RDONLY)
+            output_bytes = temp_path.stat().st_size
             # mkstemp legt 0600 an; normale Bildausgaben sollen wie bisher für
             # andere lokale Programme lesbar sein — aber nur so weit, wie die
             # umask des Benutzers es zulässt (siehe publish_mode).
@@ -927,17 +930,24 @@ def _process_one(
             out_path = publish_unique(
                 temp_path,
                 base_path,
-                source_fd=source_fd,
                 name_suffix=native_suffix,
+                on_event=on_event,
             )
+            result["target"] = str(out_path)
+            result["out_bytes"] = output_bytes
+            result["status"] = "warning" if result["warnings"] else "ok"
+            if on_event is not None:
+                on_event("published", result)
         finally:
-            if source_fd is not None:
-                os.close(source_fd)
-            temp_path.unlink(missing_ok=True)
-
-        result["target"] = str(out_path)
-        result["out_bytes"] = out_path.stat().st_size
-        result["status"] = "warning" if result["warnings"] else "ok"
+            try:
+                temp_path.unlink(missing_ok=True)
+            except OSError as exc:
+                result["warnings"].append({
+                    "code": "temporary_cleanup_failed",
+                    "message": f"Zwischendatei konnte nicht entfernt werden: {exc}",
+                })
+                if result["target"] is not None:
+                    result["status"] = "warning"
     except ImageInputError as exc:
         result["error"] = str(exc)
         result["error_code"] = exc.code
@@ -1056,7 +1066,9 @@ def summary_line(results: list[dict]) -> str:
 def batch_message(results: list[dict]) -> str:
     """Gemeinsame Kurzmeldung für CLI-Zusammenfassung und App-Benachrichtigung."""
     message = summary_line(results)
-    first_error = next((result for result in results if result.get("error")), None)
+    first_error = next((result for result in results if result.get("status") == "unconfirmed"), None)
+    if first_error is None:
+        first_error = next((result for result in results if result.get("error")), None)
     if first_error is not None:
         message += f"\n{Path(first_error['source']).name}: {first_error['error']}"
     first_warning = next((result for result in results if result.get("warnings")), None)
@@ -1228,7 +1240,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--events", action="store_true",
-        help="Fortschritt als JSON-Zeilen (started, image_started, publishing, result, finished).",
+        help="Fortschritt als JSON-Zeilen einschließlich Veröffentlichung und Ergebnis.",
     )
     parser.add_argument(
         "--list-presets",
@@ -1424,6 +1436,10 @@ def main(argv: list[str] | None = None) -> int:
         nonlocal publishing
         if kind == "optimizing":
             emit(kind, index=index, total=total, **result)
+        elif kind == "publication_attempt":
+            emit(kind, index=index, total=total, **result)
+        elif kind == "published":
+            emit(kind, index=index, total=total, result=result)
         elif kind == "result":
             results.append(result)
             emit(kind, index=index, total=total, result=result)

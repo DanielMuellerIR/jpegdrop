@@ -11,7 +11,8 @@ import jpegdrop
 
 def result_state(result: dict) -> str:
     return {"ok": "Erzeugt", "warning": "Mit Warnung", "error": "Fehler",
-            "cancelled": "Abgebrochen", "skipped": "Übersprungen"}.get(result.get("status"), "Unbekannt")
+            "unconfirmed": "Ausgabe unbestätigt", "cancelled": "Abgebrochen",
+            "skipped": "Übersprungen"}.get(result.get("status"), "Unbekannt")
 
 
 def result_detail(result: dict) -> str:
@@ -194,7 +195,9 @@ class JobsWindowController(F.NSObject):
         else:
             self._progress.setStringValue_("Keine Auswahl")
         self._cancel.setEnabled_(bool(job and job.active and not job.cancel_requested))
-        self._reveal.setEnabled_(bool(job and any(Path(p).is_file() for p in job.targets)))
+        # Aufträge können ein nicht erreichbares Zielvolume betreffen.
+        # Die regelmäßige Aktualisierung darf dort keine Dateiabfrage starten.
+        self._reveal.setEnabled_(bool(job and job.targets))
         self._updating = False
         self._refresh_detail()
 

@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.12.5 — 2026-12-08
+
+- Let installation proceed when the last running process exits before it can be signaled.
+- Finish interrupted jobs within the existing cancellation timeout and keep removing temporary files after an individual cleanup error.
+
+## 2.12.4 — 2026-12-07
+
+- Stop a stalled image publication so queued jobs and app shutdown can proceed.
+- Keep finished images available in Finder when removing a temporary file fails.
+- Flag interrupted output when publication could not be confirmed.
+
 ## 2.12.3 — 2026-11-10
 
 - Scale 16-bit grayscale PNG tones across the full 8-bit range while preserving transparency keys.

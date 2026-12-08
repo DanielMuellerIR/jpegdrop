@@ -80,6 +80,8 @@ def test_publication_falls_back_without_hardlinks():
         directory = Path(td)
         temp_output = directory / ".fertig.jpg"
         temp_output.write_bytes(b"synthetic encoded image")
+        next_output = directory / ".zweite.jpg"
+        next_output.write_bytes(b"second synthetic encoded image")
         base = directory / "ziel.jpg"
         original_link = jpegdrop.os.link
 
@@ -89,13 +91,38 @@ def test_publication_falls_back_without_hardlinks():
         jpegdrop.os.link = unsupported_link
         try:
             first = jpegdrop.publish_unique(temp_output, base)
-            second = jpegdrop.publish_unique(temp_output, base)
+            second = jpegdrop.publish_unique(next_output, base)
         finally:
             jpegdrop.os.link = original_link
 
         assert first == base and second == directory / "ziel-2.jpg"
-        assert first.read_bytes() == temp_output.read_bytes()
-        assert second.read_bytes() == temp_output.read_bytes()
+        assert first.read_bytes() == b"synthetic encoded image"
+        assert second.read_bytes() == b"second synthetic encoded image"
+        assert not temp_output.exists() and not next_output.exists()
+
+
+def test_cleanup_failure_keeps_published_target():
+    with tempfile.TemporaryDirectory(prefix="jpegdrop_test_publish_cleanup_") as td:
+        source = Path(td) / "bild.png"
+        Image.new("RGB", (32, 32), (9, 9, 9)).save(source)
+        unlink = Path.unlink
+
+        def deny_temporary_unlink(path, **kwargs):
+            if path.name.startswith(jpegdrop.TEMP_PREFIX):
+                raise PermissionError(errno.EACCES, "controlled cleanup failure", path)
+            return unlink(path, **kwargs)
+
+        Path.unlink = deny_temporary_unlink
+        try:
+            result = jpegdrop.process_one(source, jpegdrop.get_codec("jpeg"), "hoch", "-klein")
+        finally:
+            Path.unlink = unlink
+        assert result["target"] == str(source.with_suffix(".jpg"))
+        assert result["error"] is None
+        assert result["status"] == "warning"
+        assert result["warnings"][0]["code"] == "temporary_cleanup_failed"
+        with Image.open(result["target"]) as output:
+            output.load()
 
 
 def test_non_utf8_filename_bytes_survive_name_fitting():
@@ -409,7 +436,7 @@ def test_output_mode_respects_restrictive_umask():
 
 
 def test_output_mode_matches_on_hardlink_free_filesystems():
-    """Der O_EXCL-Fallback muss denselben Modus liefern wie der Hardlink-Pfad."""
+    """Die exklusive Umbenennung erhält den Modus der fertigen Datei."""
     with tempfile.TemporaryDirectory(prefix="jpegdrop_test_umask_fallback_") as td:
         source = Path(td) / "privat.png"
         Image.new("RGB", (32, 32), (9, 9, 9)).save(source)
@@ -727,6 +754,7 @@ if __name__ == "__main__":
     tests = [
         test_parallel_publication_never_reuses_target,
         test_publication_falls_back_without_hardlinks,
+        test_cleanup_failure_keeps_published_target,
         test_non_utf8_filename_bytes_survive_name_fitting,
         test_native_collision_keeps_the_complete_output_suffix,
         test_cli_rejects_a_suffix_that_cannot_fit_a_stem,

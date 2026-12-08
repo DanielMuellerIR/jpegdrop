@@ -3,16 +3,25 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import AppKit as A
 import Foundation as F
 import jpegdrop
 from app.jobs import Job
-from app.jobs_window import JobsWindowController
+from app.jobs_window import JobsWindowController, result_detail, result_state
 
 
 class JobsWindowTests(unittest.TestCase):
+    def test_unconfirmed_output_points_to_the_destination_before_retry(self):
+        result = jpegdrop.empty_result(Path("foto.png"), "jpeg", "hoch")
+        result.update(status="unconfirmed", error_code="publication_unconfirmed",
+                      error="Ausgabe unbestätigt. Vor dem Wiederholen den Zielordner prüfen.")
+        self.assertEqual(result_state(result), "Ausgabe unbestätigt")
+        self.assertIn("Zielordner prüfen", result_detail(result))
+        self.assertIsNone(result["target"])
+
     def test_native_selection_buttons_and_full_result_details(self):
         A.NSApplication.sharedApplication().setActivationPolicy_(A.NSApplicationActivationPolicyProhibited)
         with tempfile.TemporaryDirectory(prefix="jpegdrop_window_") as directory:
@@ -41,8 +50,10 @@ class JobsWindowTests(unittest.TestCase):
             controller._result_table.selectRowIndexes_byExtendingSelection_(F.NSIndexSet.indexSetWithIndex_(1), False)
             controller.tableViewSelectionDidChange_(F.NSNotification.notificationWithName_object_("selection", controller._result_table))
             self.assertIn("Ungültiges Profil", controller._detail.string())
-            controller.refresh([job, pending])
+            with patch.object(Path, "is_file", side_effect=AssertionError("Dateizugriff beim Aktualisieren")):
+                controller.refresh([job, pending])
             self.assertEqual(controller.selected_job().id, "1")
+            self.assertTrue(controller._reveal.isEnabled())
             self.assertIn("Ungültiges Profil", controller._detail.string())
             controller._window.close()
             self.assertIsNotNone(controller._window.contentView())

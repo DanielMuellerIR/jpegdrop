@@ -175,12 +175,15 @@ warnings and errors. Drops are processed serially, with up to 20 active or
 queued jobs. Each job keeps the settings selected when it was submitted.
 Unsupported files in a mixed drop are listed as skipped.
 
-**Auftrag abbrechen** cancels a job. Finished copies remain; incomplete temporary
-outputs are removed. **Erzeugte Dateien im Finder** selects the existing outputs
-of the chosen job, including partial successes. Quitting asks before cancelling
-active jobs and waits for their encoder processes to finish. A forced system
-kill cannot guarantee cleanup. The list keeps up to 50 completed jobs during
-the current session and is cleared on restart. Large inventories evict older
+**Auftrag abbrechen** cancels a job. JPEGdrop gives each image 30 seconds to
+publish its encoded file and clean up its temporary output. It publishes only
+complete copies and reports temporary files it could not remove. The target
+folder must support hard links or an atomic rename that protects existing files.
+**Erzeugte Dateien im Finder** selects the existing outputs of the chosen job,
+including partial successes. If publication was interrupted before confirmation,
+check the target folder before trying again. Quitting asks before cancelling active jobs and
+gives their encoders a short grace period to stop. The list keeps up to 50
+completed jobs during the current session and is cleared on restart. Large inventories evict older
 jobs earlier; the latest job remains complete.
 
 ## Updates and privacy

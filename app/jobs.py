@@ -1,6 +1,7 @@
 """Serielle Aufträge und CLI-Lebenszyklus, ohne AppKit-Abhängigkeit."""
 from __future__ import annotations
 
+from contextlib import suppress
 import copy
 from dataclasses import dataclass, field
 import os
@@ -43,7 +44,9 @@ class Job:
     cancel_requested: bool = False
     problem: str | None = None
     pid: int | None = None
-    publishing: bool = False
+    publication_started: float | None = None
+    publication_attempt_active: bool = False
+    published_result: dict | None = None
     optimization: str | None = None
     skipped: list[dict] = field(default_factory=list)
     profile_name: str | None = None
@@ -72,11 +75,15 @@ class JobManager:
     """Ein Worker und höchstens ein CLI-Prozess; Snapshots gehören dem Aufrufer."""
 
     def __init__(self, python: str, script: str, *, max_active: int = 20,
-                 history_limit: int = 50, history_result_limit: int = 10_000, cancel_grace: float = 2.0):
+                 history_limit: int = 50, history_result_limit: int = 10_000,
+                 cancel_grace: float = 2.0, publication_timeout: float = 30.0,
+                 cleanup_timeout: float = 2.0):
         self.python, self.script = python, script
         self.max_active, self.history_limit = max_active, history_limit
         self.history_result_limit = history_result_limit
         self.cancel_grace = cancel_grace
+        self.publication_timeout = publication_timeout
+        self.cleanup_timeout = cleanup_timeout
         self._condition = threading.Condition()
         self._jobs: list[Job] = []
         self._revision = 0
@@ -187,13 +194,21 @@ class JobManager:
         self._jobs[:] = [j for j in self._jobs if j.id not in remove]
 
     def _finish_missing(self, job: Job, *, cancelled: bool) -> None:
-        for path in job.paths[len(job.results):]:
+        start = len(job.results)
+        for index, path in enumerate(job.paths[start:], start):
             result = jpegdrop.empty_result(Path(path), job.codec, job.preset, target_bytes=job.options.target_bytes)
-            result["status"] = "cancelled" if cancelled else "error"
-            result["error_code"] = "cancelled" if cancelled else "worker_failed"
-            if not cancelled:
+            if index == start and job.publication_attempt_active:
+                result["status"] = "unconfirmed"
+                result["error_code"] = "publication_unconfirmed"
+                result["error"] = "Ausgabe unbestätigt. Vor dem Wiederholen den Zielordner prüfen."
+            elif cancelled:
+                result["status"] = "cancelled"
+                result["error_code"] = "cancelled"
+            else:
+                result["error_code"] = "worker_failed"
                 result["error"] = job.problem or "Konvertierungsprozess ohne vollständiges Ergebnis beendet."
             job.results.append(result)
+        job.publication_attempt_active = False
 
     def _work(self) -> None:
         while True:
@@ -230,8 +245,17 @@ class JobManager:
                 with self._condition:
                     job.problem = f"{type(exc).__name__}: {exc}"
             finally:
-                self._cleanup(job)
                 with self._condition:
+                    if job.published_result is not None:
+                        # Der Zielname war bereits atomar belegt, bevor der Prozess
+                        # beim Aufräumen oder beim abschließenden Bericht ausfiel.
+                        result = job.published_result
+                        result["warnings"].append({
+                            "code": "publication_completed_without_report",
+                            "message": "Datei wurde erzeugt. Die Bereinigung konnte nicht bestätigt werden.",
+                        })
+                        result["status"] = "warning"
+                        self._record_result(job, result)
                     missing = len(job.results) < len(job.paths) or job.state == "cancelling"
                     self._finish_missing(job, cancelled=job.cancel_requested)
                     job.current, job.pid, job.optimization = None, None, None
@@ -253,6 +277,16 @@ class JobManager:
         except ProcessLookupError:
             pass
 
+    def _record_result(self, job: Job, result: dict) -> None:
+        job.publication_started = None
+        job.publication_attempt_active = False
+        job.published_result = None
+        job.results.append(result)
+        job.completed = len(job.results)
+        job.current = None
+        job.optimization = None
+        self._changed()
+
     def _event(self, job: Job, line: bytes) -> None:
         event = json.loads(line)
         if not isinstance(event, dict):
@@ -260,9 +294,16 @@ class JobManager:
         kind = event.get("event")
         with self._condition:
             if kind == "publishing":
-                if event.get("index") != len(job.results):
+                if (event.get("index") != len(job.results)
+                        or len(job.results) >= len(job.paths) or job.publication_started is not None):
                     raise ValueError("Unstimmige CLI-Veröffentlichung")
-                job.publishing = True
+                job.publication_started = time.monotonic()
+            elif kind == "publication_attempt":
+                active = event.get("active")
+                if (event.get("index") != len(job.results) or type(active) is not bool
+                        or job.publication_started is None or job.published_result is not None):
+                    raise ValueError("Unstimmiger CLI-Veröffentlichungsversuch")
+                job.publication_attempt_active = active
             elif kind == "image_started":
                 index = event.get("index")
                 if index != len(job.results) or index >= len(job.paths):
@@ -277,19 +318,21 @@ class JobManager:
                     raise ValueError("Unstimmiger Optimierungsfortschritt")
                 job.optimization = f"Größensuche: {event.get('attempt')} / {event.get('maximum')}"
                 self._changed()
-            elif kind == "result":
+            elif kind in {"published", "result"}:
                 result = event.get("result")
                 index = event.get("index")
                 if (index != len(job.results) or index >= len(job.paths)
                         or not isinstance(result, dict) or result.get("source") != job.paths[index]
                         or not set(jpegdrop.empty_result(Path(""), job.codec, job.preset)) <= result.keys()):
                     raise ValueError("Unvollständiges CLI-Ergebnis")
-                job.publishing = False
-                job.results.append(result)
-                job.completed = len(job.results)
-                job.current = None
-                job.optimization = None
-                self._changed()
+                if kind == "published":
+                    if (not job.publication_attempt_active or job.published_result is not None
+                            or not isinstance(result.get("target"), str) or not result["target"]
+                            or result["error"] or not isinstance(result["warnings"], list)):
+                        raise ValueError("Unstimmiges CLI-Veröffentlichungsergebnis")
+                    job.published_result = result
+                else:
+                    self._record_result(job, result)
             elif kind not in {"started", "finished"}:
                 raise ValueError("Unbekanntes CLI-Ereignis")
 
@@ -300,7 +343,16 @@ class JobManager:
                             for source, output in zip(job.paths, job.output_directories)], ensure_ascii=True))
             if plan.stat().st_size > 32 * 1024 * 1024:
                 raise ValueError("Der Eingabeplan überschreitet 32 MiB.")
-            self._run_plan(job, plan)
+            try:
+                self._run_plan(job, plan)
+            finally:
+                if job.pid is not None and (
+                    job.cancel_requested or len(job.results) < len(job.paths) or any(
+                        warning.get("code") == "temporary_cleanup_failed"
+                        for result in job.results for warning in result.get("warnings", [])
+                    )
+                ):
+                    self._cleanup(job, plan)
 
     def _run_plan(self, job: Job, plan: Path) -> None:
         cmd = [self.python, "-I", "-B", self.script, "--codec", job.codec,
@@ -321,24 +373,34 @@ class JobManager:
             self._changed()
         buffer, stderr = b"", b""
         stop_at = None
+        kill_at = None
         deadline = time.monotonic() + 300 + 60 * len(job.paths)
         selector = selectors.DefaultSelector()
         try:
             selector.register(proc.stdout, selectors.EVENT_READ, "stdout")
             selector.register(proc.stderr, selectors.EVENT_READ, "stderr")
-            while selector.get_map():
+            while selector.get_map() or proc.poll() is None:
                 now = time.monotonic()
                 with self._condition:
                     stop = job.cancel_requested
-                if now >= deadline and stop_at is None:
+                publication_elapsed = (job.publication_started is not None
+                                       and now - job.publication_started >= self.publication_timeout)
+                if (now >= deadline or publication_elapsed) and stop_at is None and not stop:
                     with self._condition:
-                        job.problem = "Zeitlimit der Konvertierung überschritten."
+                        job.problem = ("Zeitlimit der Ausgabe überschritten." if publication_elapsed
+                                       else "Zeitlimit der Konvertierung überschritten.")
                     stop = True
                 if stop and stop_at is None:
                     self._signal_group(proc, signal.SIGTERM)
                     stop_at = now
-                if stop_at is not None and now - stop_at >= self.cancel_grace and not job.publishing:
+                if kill_at is not None and now - kill_at >= self.cancel_grace:
+                    break
+                if stop_at is not None and now - stop_at >= self.cancel_grace and kill_at is None:
                     self._signal_group(proc, signal.SIGKILL)
+                    kill_at = now
+                if not selector.get_map():
+                    time.sleep(0.05)
+                    continue
                 for key, _mask in selector.select(0.05):
                     chunk = os.read(key.fileobj.fileno(), 65536)
                     if not chunk:
@@ -356,37 +418,61 @@ class JobManager:
                 # Ein Kind darf mit geerbten Pipes den Abschluss nicht verhindern.
                 if proc.poll() is not None:
                     self._signal_group(proc, signal.SIGKILL)
-            if buffer.strip():
+            if buffer.strip() and kill_at is None:
                 self._event(job, buffer)
-            code = proc.wait()
+            code = proc.poll()
             with self._condition:
-                if not job.cancel_requested and (len(job.results) != len(job.paths)
-                                                or code != min(sum(bool(r.get("error")) for r in job.results), 125)):
+                if not job.cancel_requested and job.problem is None and (
+                        len(job.results) != len(job.paths)
+                        or code != min(sum(bool(r.get("error")) for r in job.results), 125)):
                     job.problem = (stderr.decode("utf-8", "replace").strip()
                                    or f"Konvertierungsprozess beendet (Exit {code}).")
         finally:
-            # Auch ein Protokollfehler darf keinen Encoder weiterlaufen lassen.
-            if proc.poll() is None:
-                self._signal_group(proc, signal.SIGTERM)
+            # Bei einem Protokollfehler den Encoder beenden. Wurde schon
+            # SIGKILL gesendet, darf nur der Rest der ersten Frist verstreichen.
+            if kill_at is not None:
+                remaining = self.cancel_grace - (time.monotonic() - kill_at)
+                if remaining > 0:
+                    with suppress(subprocess.TimeoutExpired):
+                        proc.wait(timeout=remaining)
+            else:
                 try:
-                    proc.wait(timeout=self.cancel_grace)
+                    if proc.poll() is None:
+                        if stop_at is None:
+                            self._signal_group(proc, signal.SIGTERM)
+                            remaining = self.cancel_grace
+                        else:
+                            remaining = max(0.0, self.cancel_grace - (time.monotonic() - stop_at))
+                        proc.wait(timeout=remaining)
                 except subprocess.TimeoutExpired:
                     self._signal_group(proc, signal.SIGKILL)
-            proc.wait()
-            self._signal_group(proc, signal.SIGKILL)
+                    with suppress(subprocess.TimeoutExpired):
+                        # Ein Dateisystemaufruf kann selbst nach SIGKILL im Kernel warten.
+                        proc.wait(timeout=self.cancel_grace)
+                else:
+                    self._signal_group(proc, signal.SIGKILL)
             selector.close()
             proc.stdout.close()
             proc.stderr.close()
 
-    @staticmethod
-    def _cleanup(job: Job) -> None:
-        # Die zufällige Auftrags-ID ist nur diesem Prozess bekannt. Keinesfalls
-        # generisch .jpegdrop-* löschen: andere CLI-Läufe dürfen parallel arbeiten.
-        parents = {Path(output) if output is not None else Path(source).parent
-                   for source, output in zip(job.paths, job.output_directories)}
-        for parent in parents:
+    def _cleanup(self, job: Job, plan: Path) -> None:
+        # Auch Verzeichnisliste und unlink können auf dem Zielvolume hängen.
+        script = Path(__file__).with_name("job_cleanup.py")
+        try:
+            proc = subprocess.Popen([self.python, "-I", "-B", str(script), job.id, str(plan)],
+                                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                    stderr=subprocess.DEVNULL, start_new_session=True)
             try:
-                for path in parent.glob(f"{jpegdrop.TEMP_PREFIX}{job.id}-*"):
-                    path.unlink(missing_ok=True)
-            except OSError as exc:
-                job.problem = f"Temporäre Datei konnte nicht entfernt werden: {exc}"
+                if proc.wait(timeout=self.cleanup_timeout) == 0:
+                    return
+            except subprocess.TimeoutExpired:
+                self._signal_group(proc, signal.SIGKILL)
+                try:
+                    proc.wait(timeout=self.cancel_grace)
+                except subprocess.TimeoutExpired:
+                    pass
+        except OSError:
+            pass
+        with self._condition:
+            message = "Temporäre Auftragsdateien konnten nicht vollständig entfernt werden."
+            job.problem = f"{job.problem} {message}" if job.problem else message
