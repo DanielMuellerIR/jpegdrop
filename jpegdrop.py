@@ -823,6 +823,12 @@ def empty_result(src: Path, codec_name: str, preset_name: str, *, target_bytes: 
     }
 
 
+def _resize_to_edge(image: Image.Image, edge: int) -> None:
+    # Die optionale Vorverkleinerung mit reduce() unterstützt kein I;16.
+    image.thumbnail((edge, edge), Image.Resampling.LANCZOS,
+                    reducing_gap=None if image.mode == "I;16" else 2.0)
+
+
 def _encode_pixels(image: Image.Image, path: Path, kwargs: dict) -> None:
     fmt = kwargs["format"]
     if fmt == "HEIC":
@@ -855,7 +861,7 @@ def encode_with_limit(img: Image.Image, path: Path, codec: Codec, preset_name: s
     for size_index in range(size_count):
         candidate = img.copy()
         if edge < max(img.size):
-            candidate.thumbnail((edge, edge), Image.Resampling.LANCZOS)
+            _resize_to_edge(candidate, edge)
         kwargs = _save_kwargs(codec, preset_name, max(candidate.size), fixed_quality)
         upper = kwargs.get("quality")
         qualities = (range(upper, 14, -1) if upper is not None and fixed_quality is None
@@ -941,7 +947,7 @@ def _process_one(
 
         result["source_width"], result["source_height"] = img.size
         if options.max_edge and max(img.size) > options.max_edge:
-            img.thumbnail((options.max_edge, options.max_edge), Image.Resampling.LANCZOS)
+            _resize_to_edge(img, options.max_edge)
             result["resized"] = True
         result["output_width"], result["output_height"] = img.size
         result["alpha_preserved"] = options.preserve_alpha and "A" in img.getbands()

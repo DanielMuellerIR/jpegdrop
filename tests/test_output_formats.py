@@ -103,7 +103,7 @@ def test_avif10_preserves_big_endian_tiff_tones_when_resizing(tmp_path):
     source = tmp_path / "gray.tif"
     image = Image.new("I;16B", (128, 128), 32768)
     image.save(source)
-    result = convert(source, "avif10", max_edge=64)
+    result = convert(source, "avif10", max_edge=16)
     with Image.open(result["target"]) as decoded:
-        assert decoded.size == (64, 64)
-        assert decoded.getpixel((32, 32)) == pytest.approx((128, 128, 128), abs=3)
+        assert decoded.size == (16, 16)
+        assert decoded.getpixel((8, 8)) == pytest.approx((128, 128, 128), abs=3)
