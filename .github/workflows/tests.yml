@@ -16,5 +16,7 @@ jobs:
           cache: pip
           cache-dependency-path: requirements*.txt
       - run: python -m pip install -r requirements-dev.txt
+      - run: python tools/build_jxl.py
+      - run: python tools/build_avif.py
       - run: python -m pytest tests/ -q
       - run: bash -n build.sh install.sh release.sh release-utils.sh

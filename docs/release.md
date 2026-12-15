@@ -1,7 +1,9 @@
 # Release procedure
 
-Build on Apple Silicon with Python 3.14 and Xcode Command Line Tools. The app
-contains its own CPython runtime, Pillow, pi-heif, PyObjC and Sparkle. It does
+Build on Apple Silicon with Python 3.14, CMake and Xcode Command Line Tools. The app
+contains its own CPython runtime, Pillow, pi-heif, PyObjC, Sparkle and two native codec libraries.
+Build them for checkout tests with `.venv/bin/python tools/build_jxl.py` and
+`.venv/bin/python tools/build_avif.py`. The app build runs both automatically. It does
 not rely on a user's virtual environment or Homebrew installation.
 
 ## Signing configuration

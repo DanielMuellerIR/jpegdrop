@@ -140,6 +140,7 @@ class SettingsWindowController(NSObject):
         self._update_info = None
         self._max_edge = None
         self._preserve_alpha = None
+        self._preserve_finder_tags = None
         self._background = None
         self._image_info = None
         self._validation_error = None
@@ -212,6 +213,8 @@ class SettingsWindowController(NSObject):
         self._target_minimum.setStringValue_(str(s["minimum_target_edge"]))
         self._refresh_target_options()
         self._preserve_alpha.setState_(AppKit.NSControlStateValueOn if s["preserve_alpha"] else AppKit.NSControlStateValueOff)
+        self._preserve_finder_tags.setState_(
+            AppKit.NSControlStateValueOn if s["preserve_finder_tags"] else AppKit.NSControlStateValueOff)
         color = s["background"]
         self._background.setColor_(AppKit.NSColor.colorWithSRGBRed_green_blue_alpha_(
             int(color[1:3], 16) / 255, int(color[3:5], 16) / 255, int(color[5:7], 16) / 255, 1))
@@ -332,6 +335,10 @@ class SettingsWindowController(NSObject):
         output_separator = AppKit.NSBox.alloc().init()
         output_separator.setBoxType_(AppKit.NSBoxSeparator)
         recursive = NSButton.checkboxWithTitle_target_action_("Unterordner einbeziehen", None, None)
+        preserve_finder_tags = NSButton.checkboxWithTitle_target_action_(
+            "Finder-Tags erhalten", self, "imageOptionsChanged:")
+        output_options = NSStackView.stackViewWithViews_([recursive, preserve_finder_tags])
+        output_options.setSpacing_(16)
         output_mode = NSPopUpButton.alloc().initWithFrame_pullsDown_(NSMakeRect(0, 0, 300, 25), False)
         output_mode.addItemsWithTitles_(["Neben der Quelle", "Ausgabe-Unterordner", "Gewählter Zielordner"])
         output_mode.setAccessibilityLabel_("Ausgabeablage")
@@ -395,7 +402,7 @@ class SettingsWindowController(NSObject):
         content.addArrangedSubview_(target_resize)
         content.addArrangedSubview_(image_info)
         content.addArrangedSubview_(output_separator)
-        content.addArrangedSubview_(recursive)
+        content.addArrangedSubview_(output_options)
         content.addArrangedSubview_(output_grid)
         content.addArrangedSubview_(output_info)
         content.addArrangedSubview_(separator)
@@ -437,6 +444,7 @@ class SettingsWindowController(NSObject):
         self._update_info = update_info
         self._max_edge = max_edge
         self._preserve_alpha = preserve
+        self._preserve_finder_tags = preserve_finder_tags
         self._background = background
         self._image_info = image_info
         self._target_size = target_size
@@ -530,7 +538,10 @@ class SettingsWindowController(NSObject):
         alpha_info = (
             "JPEG entfernt Transparenz mit der gewählten Hintergrundfarbe. Bilder werden niemals vergrößert."
             if jpeg else "Transparenz optional erhalten; sonst wird die Hintergrundfarbe verwendet. Bilder werden niemals vergrößert.")
-        self._image_info.setStringValue_(alpha_info + " Größenlimits senken die Qualität bis q15; verlustfreie Presets bleiben verlustfrei.")
+        limit_info = (" JPEG XL behält die gewählte Kodierung. Rekonstruierbare JPEGs werden nicht skaliert."
+                      if self._selected_codec_name() == "jxl" else
+                      " Größenlimits senken die Qualität bis q15. Verlustfreie Presets bleiben verlustfrei.")
+        self._image_info.setStringValue_(alpha_info + limit_info)
         self._window.setContentSize_(self._window.contentView().fittingSize())
 
     @objc.python_method
@@ -574,7 +585,8 @@ class SettingsWindowController(NSObject):
                     self._preserve_alpha.state() == AppKit.NSControlStateValueOn, background,
                     target_bytes=jpegdrop.parse_target_size(self._target_size.stringValue() + "KB"),
                     allow_target_resize=self._target_resize.state() == AppKit.NSControlStateValueOn,
-                    minimum_target_edge=int(minimum))
+                    minimum_target_edge=int(minimum),
+                    preserve_finder_tags=self._preserve_finder_tags.state() == AppKit.NSControlStateValueOn)
                 inventory = InventoryOptions(
                     recursive=self._recursive.state() == AppKit.NSControlStateValueOn,
                     output_mode=["beside", "subfolder", "directory"][self._output_mode.indexOfSelectedItem()],
@@ -586,6 +598,7 @@ class SettingsWindowController(NSObject):
                     "background": options.background, "recursive": inventory.recursive,
                     "target_bytes": options.target_bytes, "allow_target_resize": options.allow_target_resize,
                     "minimum_target_edge": options.minimum_target_edge,
+                    "preserve_finder_tags": options.preserve_finder_tags,
                     "output_mode": inventory.output_mode, "output_directory": inventory.output_directory,
                     "output_subdir": inventory.output_subdir}
                 canonical_options(values)

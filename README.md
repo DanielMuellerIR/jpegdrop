@@ -2,7 +2,7 @@
 
 **🌐 Sprache / Language:** [English](README.md) · [Deutsch](README.de.md)
 
-JPEGdrop converts images dropped onto its macOS Dock icon into smaller, metadata-free JPEG, PNG, AVIF or WebP copies, by default beside the originals.
+JPEGdrop converts images dropped onto its macOS Dock icon into smaller, metadata-free JPEG, PNG, AVIF, HEIC, JPEG XL or WebP copies, by default beside the originals.
 
 ## Install and use
 
@@ -13,7 +13,7 @@ JPEGdrop converts images dropped onto its macOS Dock icon into smaller, metadata
 
 The interface currently uses German labels. The default is **JPEG · hoch**
 (quality 85). JPEGdrop builds for Apple Silicon only. The bundle declares macOS
-12.0 as its minimum; release tests have run on macOS 26.7.1. Execution on macOS
+12.0 as its minimum; release tests have run on macOS 26.7.3. Execution on macOS
 12 has not yet been verified. See the release notes for the tested systems.
 
 ![JPEGdrop settings](assets/settings.png)
@@ -29,12 +29,26 @@ Originals are never changed or overwritten. Copies are saved next to them:
 | An output name already exists | `photo-2.jpg`, then `photo-3.jpg`, etc. |
 
 HEIC/HEIF, JPEG, PNG, TIFF, WebP, AVIF and other Pillow-supported still images
-can be read. HEIC is an input format; JPEGdrop does not produce HEIC files.
+can be read. JPEG XL is an output format only.
+
+- **Finder-Tags erhalten** copies Finder tags to the output file. This is off
+  by default. Tags can contain personal information. A warning indicates if
+  the file system could not transfer them.
+- **AVIF (10 Bit)** writes 10-bit AVIF. Unprofiled 16-bit grayscale images without
+  a transparency key retain extra precision. Color images pass through 8-bit RGB
+  or RGBA, so the encoder cannot recover tones already lost during decoding.
+- **HEIC** uses macOS ImageIO. macOS chooses how to encode each image.
+- **JPEG XL** offers `hoch` (distance 1.0) and `verlustfrei` (distance 0,
+  lossless for prepared pixels). The separate `jpeg` preset preserves JPEG
+  coefficients and allows reconstruction of the cleaned JPEG. It removes
+  comments, private metadata and thumbnails and normalizes JFIF headers.
+  It requires a compatible JPEG without a color profile, rotation or resizing.
+  Keep the original to retain its exact file contents.
 
 - EXIF orientation is applied before embedded EXIF/GPS/ICC metadata is removed.
 - Supported color profiles are converted to sRGB. Invalid or incompatible
   profiles cause an error rather than an unchecked output.
-- PNG, AVIF and WebP can preserve transparency. By default, transparency is
+- PNG, AVIF, HEIC, JPEG XL and WebP can preserve transparency. By default, transparency is
   flattened onto white; a custom background color is available in Settings.
   JPEG always removes transparency. A warning reports affected images.
   Since 2.12.2, transparency keys in 16-bit grayscale PNGs are also applied before
@@ -45,7 +59,7 @@ can be read. HEIC is an input format; JPEGdrop does not produce HEIC files.
   exported as a still image.
 - Filenames, filesystem timestamps and visible image contents are not anonymized.
 
-JPEG, AVIF and WebP offer six fixed quality levels and **auto**, which adapts
+JPEG, AVIF, HEIC and WebP offer six fixed quality levels and **auto**, which adapts
 quality to the prepared image's longer edge, after optional resizing.
 PNG offers lossless encoding or a reduced 256-color palette. “Lossless” describes
 PNG or WebP encoding after the selected color, transparency and size options;
@@ -80,10 +94,10 @@ no source or existing output is overwritten. Overlapping inputs use the first oc
 ## File-size limits
 
 An optional **Zielgröße** limits each output file's actual bytes. Settings use
-KB = 1,000 bytes; zero disables the limit. JPEG, AVIF and lossy WebP test quality
+KB = 1,000 bytes; zero disables the limit. JPEG, AVIF, HEIC and lossy WebP test quality
 from the selected preset's maximum down to q15, keeping the first candidate
 that fits. Every higher quality is checked; file size is not assumed monotonic.
-PNG and lossless WebP keep their encoding method. Legacy `--quality` stays exact.
+PNG, JPEG XL and lossless WebP keep their encoding method. Legacy `--quality` stays exact.
 
 Image dimensions take priority. Further resizing requires **Für Zielgröße weiter
 verkleinern**, with a minimum longer edge (default 320 pixels). At most four
@@ -205,6 +219,11 @@ From a source checkout with the dependencies installed:
 
 ```sh
 .venv/bin/python jpegdrop.py --codec avif --preset mittel photo.heic
+.venv/bin/python jpegdrop.py --codec avif10 --preserve-finder-tags photo.png
+.venv/bin/python jpegdrop.py --codec heic --no-preserve-finder-tags photo.png
+.venv/bin/python jpegdrop.py --codec jxl --preset hoch photo.png
+.venv/bin/python jpegdrop.py --codec jxl --preset verlustfrei photo.png
+.venv/bin/python jpegdrop.py --codec jxl --preset jpeg photo.jpg
 .venv/bin/python jpegdrop.py --json --codec jpeg photo.png
 .venv/bin/python jpegdrop.py --codec webp --preset verlustfrei --preserve-alpha --max-edge 1600 photo.png
 .venv/bin/python jpegdrop.py --recursive --output-dir Exports --codec jpeg Album
@@ -255,7 +274,7 @@ Versions without the update menu need one manual installation of the current DMG
 
 ## Build and test
 
-Use Python 3.14 and Xcode Command Line Tools on macOS:
+Use Python 3.14, CMake and Xcode Command Line Tools on macOS:
 
 ```sh
 ./build.sh

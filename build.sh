@@ -214,6 +214,8 @@ if [ -n "${JPEGDROP_TEST_FEED_URL:-}" ]; then
   sparkle_args+=(--test-feed-url "$JPEGDROP_TEST_FEED_URL")
 fi
 "$PY" "$HERE/tools/sparkle.py" "${sparkle_args[@]}"
+"$PY" "$HERE/tools/build_jxl.py" --app "$APP"
+"$PY" "$HERE/tools/build_avif.py" --app "$APP"
 "$PY" "$HERE/tools/build_manifest.py" --write --repo "$HERE" --app "$APP" \
   --python-version "$PBS_PYTHON" --python-release "$PBS_RELEASE"
 

@@ -358,6 +358,7 @@ class JobManager:
         cmd = [self.python, "-I", "-B", self.script, "--codec", job.codec,
                "--preset", job.preset, "--max-edge", str(job.options.max_edge),
                "--preserve-alpha" if job.options.preserve_alpha else "--flatten-alpha",
+               "--preserve-finder-tags" if job.options.preserve_finder_tags else "--no-preserve-finder-tags",
                "--background", job.options.background, "--target-size", f"{job.options.target_bytes}B",
                "--target-resize" if job.options.allow_target_resize else "--no-target-resize",
                "--target-min-edge", str(job.options.minimum_target_edge),

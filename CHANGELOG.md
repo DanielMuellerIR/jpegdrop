@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.13.0 — 2026-12-15
+
+- Copy Finder tags to output files when enabled in Settings, profiles or the CLI.
+- Export 10-bit AVIF and encode HEIC through macOS ImageIO.
+- Export JPEG XL at distance 1.0 or losslessly at distance 0. A separate preset
+  preserves JPEG coefficients for reconstruction after metadata removal.
+
 ## 2.12.5 — 2026-12-08
 
 - Let installation proceed when the last running process exits before it can be signaled.

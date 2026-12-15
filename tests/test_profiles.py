@@ -11,7 +11,7 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from app.profiles import ProfileStore, ProfileError, start_profiles, active_profile, apply_profile
+from app.profiles import ProfileStore, ProfileError, start_profiles, active_profile, apply_profile, profile_summary
 import jpegdrop
 
 
@@ -144,6 +144,20 @@ class ProfileTests(unittest.TestCase):
         self.assertIsNone(active_profile({**settings, 'max_edge': 1}, self.store.list()))
         self.store.delete(renamed.id)
         self.assertIsNone(active_profile(settings, self.store.list()))
+
+    def test_existing_profiles_default_to_no_finder_tags(self):
+        profile = self.store.create('Fotos', {'codec': 'jpeg', 'preserve_finder_tags': True})
+        loaded = self.store.by_name('Fotos')
+        self.assertTrue(apply_profile(jpegdrop.DEFAULT_SETTINGS, loaded)['preserve_finder_tags'])
+        self.assertIn('Finder-Tags erhalten', profile_summary(loaded))
+        data = json.loads(self.path.read_text())
+        for item in data['profiles']:
+            del item['options']['preserve_finder_tags']
+        self.path.write_text(json.dumps(data))
+        loaded = self.store.by_name('Fotos')
+        self.assertEqual(loaded.id, profile.id)
+        self.assertFalse(loaded.settings()['preserve_finder_tags'])
+        self.assertIn('ohne Finder-Tags', profile_summary(loaded))
 
 
 if __name__=='__main__':unittest.main()

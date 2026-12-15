@@ -88,7 +88,7 @@ class InputContractTests(unittest.TestCase):
 
     def test_transparency_warning_is_visible_in_every_output_codec(self):
         source = self.root / "transparent.png"
-        Image.new("RGBA", (16, 16), (255, 0, 0, 80)).save(source)
+        Image.new("RGBA", (128, 128), (255, 0, 0, 80)).save(source)
         for codec in jpegdrop.CODECS:
             with self.subTest(codec=codec):
                 result = self.convert(source, codec)
@@ -99,7 +99,12 @@ class InputContractTests(unittest.TestCase):
                 self.assertIn("Transparenz", jpegdrop.format_line(result))
                 self.assertIn("Warnung", jpegdrop.summary_line([result]))
                 self.assertIn("transparent.png", jpegdrop.batch_message([result]))
-                with Image.open(result["target"]) as output:
+                if codec == "jxl":
+                    from app.jxl_encoder import decode
+                    decoded = decode(Path(result["target"]).read_bytes())
+                else:
+                    decoded = Image.open(result["target"])
+                with decoded as output:
                     self.assertNotIn("A", output.getbands())
                     self.assertFalse(output.getexif())
                     self.assertNotIn("icc_profile", output.info)

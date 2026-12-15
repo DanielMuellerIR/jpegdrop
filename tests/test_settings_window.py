@@ -178,6 +178,16 @@ class ProfileWindowTests(unittest.TestCase):
         self.assertEqual(controller._profile_popup.titleOfSelectedItem(), 'Benutzerdefiniert')
         controller._max_edge.setStringValue_('0'); controller.controlTextDidChange_(None)
         self.assertEqual(controller._profile_popup.titleOfSelectedItem(), '„Screenshots“')
+        self.assertEqual(controller._preserve_finder_tags.state(), A.NSControlStateValueOff)
+        controller._preserve_finder_tags.performClick_(None)
+        self.assertEqual(controller._profile_popup.titleOfSelectedItem(), 'Benutzerdefiniert')
+        controller.close_(None); controller._populate_from_settings()
+        self.assertEqual(controller._preserve_finder_tags.state(), A.NSControlStateValueOff)
+        self.assertEqual(controller._profile_popup.titleOfSelectedItem(), '„Screenshots“')
+        controller._preserve_finder_tags.performClick_(None)
+        controller.saveAndClose_(None); controller._populate_from_settings()
+        self.assertTrue(jpegdrop.load_settings()['preserve_finder_tags'])
+        self.assertEqual(controller._preserve_finder_tags.state(), A.NSControlStateValueOn)
 
     def test_crud_uses_unsaved_form_but_never_saves_other_settings(self):
         from app.profiles import ProfileStore

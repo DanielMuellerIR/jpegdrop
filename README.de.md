@@ -2,7 +2,7 @@
 
 **🌐 Sprache / Language:** [English](README.md) · [Deutsch](README.de.md)
 
-JPEGdrop erzeugt aus Bildern auf seinem macOS-Dock-Icon kleinere, metadatenfreie JPEG-, PNG-, AVIF- oder WebP-Kopien, standardmäßig neben den Originalen.
+JPEGdrop erzeugt aus Bildern auf seinem macOS-Dock-Icon kleinere, metadatenfreie JPEG-, PNG-, AVIF-, HEIC-, JPEG-XL- oder WebP-Kopien, standardmäßig neben den Originalen.
 
 ## Installieren und verwenden
 
@@ -13,7 +13,7 @@ JPEGdrop erzeugt aus Bildern auf seinem macOS-Dock-Icon kleinere, metadatenfreie
 
 Die Oberfläche ist deutsch. Standard ist **JPEG · hoch** (Qualität 85).
 JPEGdrop wird ausschließlich für Apple Silicon gebaut. Das Bundle weist macOS
-12.0 als Mindestversion aus; Release-Tests liefen auf macOS 26.7.1. Die Ausführung
+12.0 als Mindestversion aus; Release-Tests liefen auf macOS 26.7.3. Die Ausführung
 auf macOS 12 ist noch nicht belegt. Getestete Systeme stehen in den Release Notes.
 
 ![JPEGdrop-Einstellungen](assets/settings.png)
@@ -29,13 +29,27 @@ Originale werden weder verändert noch überschrieben. Die Kopien liegen daneben
 | Ein Zielname existiert bereits | `foto-2.jpg`, dann `foto-3.jpg` usw. |
 
 HEIC/HEIF, JPEG, PNG, TIFF, WebP, AVIF und weitere von Pillow unterstützte
-Einzelbilder lassen sich einlesen. HEIC ist ein Eingabeformat; JPEGdrop erzeugt
-keine HEIC-Dateien.
+Einzelbilder lassen sich einlesen. JPEG XL ist nur als Zielformat verfügbar.
+
+- **Finder-Tags erhalten** übernimmt die Tags der Quelle in die Kopie.
+  Die Option ist standardmäßig aus. Tags können persönliche Angaben enthalten.
+  Scheitert die Übertragung, erscheint eine Warnung.
+- **AVIF (10 Bit)** schreibt AVIF mit 10 Bit. Bei 16-Bit-Graustufenbildern ohne
+  Farbprofil und Transparenzschlüssel bleibt die zusätzliche Präzision erhalten.
+  Farbbilder durchlaufen eine RGB- oder RGBA-Verarbeitung mit 8 Bit. Bereits
+  beim Einlesen verlorene Abstufungen lassen sich dadurch nicht zurückholen.
+- **HEIC** verwendet ImageIO. macOS wählt den Encoder für das jeweilige Bild.
+- **JPEG XL** bietet `hoch` (Distanz 1,0) und `verlustfrei` (Distanz 0 für die
+  aufbereiteten Pixel). Das separate Preset `jpeg` übernimmt die JPEG-Koeffizienten.
+  Damit lässt sich das bereinigte JPEG rekonstruieren. Kommentare, private
+  Metadaten und Vorschaubilder entfallen, JFIF-Kopfdaten werden vereinheitlicht.
+  Voraussetzung ist ein kompatibles JPEG ohne Farbprofil, Drehung oder
+  Verkleinerung. Für den exakten Dateiinhalt bitte das Original behalten.
 
 - EXIF-Orientierung wird eingerechnet, bevor eingebettete EXIF-/GPS-/ICC-Daten entfernt werden.
 - Unterstützte Farbprofile werden nach sRGB umgerechnet. Ungültige oder nicht
   zum Bild passende Profile führen zu einem Fehler statt zu ungeprüfter Ausgabe.
-- PNG, AVIF und WebP können Transparenz erhalten. Standardmäßig wird sie auf
+- PNG, AVIF, HEIC, JPEG XL und WebP können Transparenz erhalten. Standardmäßig wird sie auf
   Weiß gelegt; die Hintergrundfarbe lässt sich in den Einstellungen wählen.
   JPEG entfernt Transparenz immer. Eine Warnung nennt betroffene Bilder.
   Seit 2.12.2 werden auch Transparenzschlüssel in 16-Bit-Graustufen-PNGs vor der
@@ -46,7 +60,7 @@ keine HEIC-Dateien.
   unbemerkt als Einzelbild exportiert.
 - Dateinamen, Dateisystem-Zeitstempel und sichtbare Bildinhalte werden nicht anonymisiert.
 
-JPEG, AVIF und WebP bieten sechs feste Qualitätsstufen sowie **auto**. Auto passt
+JPEG, AVIF, HEIC und WebP bieten sechs feste Qualitätsstufen sowie **auto**. Auto passt
 die Qualität an die längere Kante des vorbereiteten Bildes an, nach optionaler Verkleinerung.
 PNG bietet verlustfreie Kodierung oder eine reduzierte Palette mit 256 Farben.
 „Verlustfrei“ beschreibt die PNG- oder WebP-Kodierung nach den gewählten Farb-,
@@ -85,10 +99,10 @@ Eingaben zählt das erste Vorkommen.
 
 **Zielgröße** begrenzt optional die tatsächlichen Bytes jeder Ausgabedatei.
 In den Einstellungen gilt KB = 1000 Byte; null deaktiviert das Limit. JPEG,
-AVIF und verlustbehaftetes WebP prüfen ab der gewählten Preset-Qualität
+AVIF, HEIC und verlustbehaftetes WebP prüfen ab der gewählten Preset-Qualität
 abwärts bis q15. Der erste passende Kandidat wird verwendet; jede höhere
 Qualität wird tatsächlich geprüft. Eine streng monotone Dateigröße wird
-nicht vorausgesetzt. PNG und verlustfreies WebP behalten ihr Kodierverfahren.
+nicht vorausgesetzt. PNG, JPEG XL und verlustfreies WebP behalten ihr Kodierverfahren.
 Das ältere `--quality` bleibt exakt.
 
 Die gewählten Bildmaße haben Vorrang. Weiteres Verkleinern erfordert
@@ -223,6 +237,11 @@ Aus einem Quellcheckout mit installierten Abhängigkeiten:
 
 ```sh
 .venv/bin/python jpegdrop.py --codec avif --preset mittel foto.heic
+.venv/bin/python jpegdrop.py --codec avif10 --preserve-finder-tags foto.png
+.venv/bin/python jpegdrop.py --codec heic --no-preserve-finder-tags foto.png
+.venv/bin/python jpegdrop.py --codec jxl --preset hoch foto.png
+.venv/bin/python jpegdrop.py --codec jxl --preset verlustfrei foto.png
+.venv/bin/python jpegdrop.py --codec jxl --preset jpeg foto.jpg
 .venv/bin/python jpegdrop.py --json --codec jpeg foto.png
 .venv/bin/python jpegdrop.py --codec webp --preset verlustfrei --preserve-alpha --max-edge 1600 foto.png
 .venv/bin/python jpegdrop.py --recursive --output-dir Exporte --codec jpeg Album
@@ -275,7 +294,7 @@ Versionen ohne Update-Menü benötigen einmalig die manuelle Installation des ak
 
 ## Bauen und prüfen
 
-Python 3.14 und Xcode Command Line Tools auf macOS verwenden:
+Python 3.14, CMake und Xcode Command Line Tools auf macOS verwenden:
 
 ```sh
 ./build.sh

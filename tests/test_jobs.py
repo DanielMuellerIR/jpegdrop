@@ -121,7 +121,10 @@ raise SystemExit(jpegdrop.main())
 import time
 import json
 from pathlib import Path
-root = Path(json.loads(Path(sys.argv[-1]).read_text())[0]['source']).parent
+source = Path(json.loads(Path(sys.argv[-1]).read_text())[0]['source'])
+root = source.parent
+expected = '--preserve-finder-tags' if source.name == 'second.png' else '--no-preserve-finder-tags'
+assert [arg for arg in sys.argv if 'preserve-finder-tags' in arg] == [expected]
 while not (root/'release').exists(): time.sleep(.01)
 raise SystemExit(jpegdrop.main())
 ''')
@@ -135,9 +138,10 @@ raise SystemExit(jpegdrop.main())
         manager = self.manager(wrapper)
         manager.submit([str(first)], settings)
         wait_for(lambda: manager.snapshot()[1][0].pid is not None)
+        settings["preserve_finder_tags"] = True
         manager.submit([str(second)], settings)
         settings.update(max_edge=1, preserve_alpha=False, background="#FFFFFF", target_bytes=1,
-                        allow_target_resize=False, minimum_target_edge=1)
+                        allow_target_resize=False, minimum_target_edge=1, preserve_finder_tags=False)
         self.assertEqual(manager.snapshot()[1][1].state, "queued")
         (self.root/'release').touch()
         wait_for(lambda: not manager.has_active_jobs)

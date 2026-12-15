@@ -28,7 +28,9 @@ def wait_for(predicate, timeout=15):
 @pytest.mark.parametrize("codec,preset,alpha,limit", [
     ("jpeg", "hoch", False, 0), ("jpeg", "hoch", False, 3000),
     ("png", "verlustfrei", True, 0), ("png", "klein_256", True, 0),
-    ("webp", "verlustfrei", True, 0), ("avif", "hoch", True, 0)])
+    ("webp", "verlustfrei", True, 0), ("avif", "hoch", True, 0),
+    ("avif10", "hoch", True, 0), ("heic", "hoch", True, 0),
+    ("jxl", "verlustfrei", True, 0), ("jxl", "hoch", True, 0)])
 def test_preview_uses_identical_encoded_bytes_and_dimensions(tmp_path, codec, preset, alpha, limit):
     source = tmp_path / 'Foto "ä - Original.png'
     image = Image.effect_noise((240, 160), 75).convert("RGBA")

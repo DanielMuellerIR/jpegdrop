@@ -40,7 +40,9 @@ Use English identifiers. Comments and existing interface text are German.
 Keep English and German READMEs synchronized. Preserve upstream license notices.
 `.venv`, `.cache`, bundles and `dist` are local artifacts and must not be committed.
 
-Install `requirements-dev.txt`, then run `.venv/bin/python -m pytest tests/ -q`.
+Install `requirements-dev.txt` and CMake. Before running `.venv/bin/python -m pytest tests/ -q`,
+build the native codecs with `.venv/bin/python tools/build_avif.py` and
+`.venv/bin/python tools/build_jxl.py` or run `./build.sh` for the whole bundle.
 Check shell syntax with `bash -n build.sh install.sh release.sh release-utils.sh`.
 Native UI, signing and real update behavior also require a macOS run; mock tests
 alone cannot establish those properties. See `docs/release.md` for distribution.

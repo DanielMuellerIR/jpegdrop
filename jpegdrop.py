@@ -10,7 +10,7 @@ Was es macht — pro Bild:
     kleine Bilder hohe Qualität, große (>1200 px) niedrigere — spart viel,
     sieht trotzdem gut aus
   - HEIC/HEIF (z.B. iPhone), PNG, TIFF, WEBP, AVIF ... -> wird in den gewählten
-    Ziel-Codec (JPEG / PNG / AVIF / WebP) transcodiert
+    Ziel-Codec (JPEG / PNG / AVIF / HEIC / JPEG XL / WebP) transcodiert
   - Eingebettete Metadaten weg: EXIF, GPS, Maker-Notes, Zeitstempel, ICC-Profil
   - EXIF-Orientierung wird VORHER ins Pixelbild eingerechnet
     (sonst stünde ein iPhone-Foto nach dem Strippen schief)
@@ -59,7 +59,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from app.input_plan import (IMAGE_EXTENSIONS, InventoryOptions, InputEntry,
                             inventory_inputs, MAX_IMAGES)
 
-__version__ = "2.12.5"
+__version__ = "2.13.0"
 
 # HEIC/HEIF-Decoder bei Pillow registrieren (für iPhone-Aufnahmen).
 # Optional gehalten: fehlt das Paket, läuft alles außer HEIC weiter.
@@ -81,7 +81,7 @@ except Exception:  # pragma: no cover - nur falls Abhängigkeit fehl
 #   - description : kurze, ehrliche Erklärung was der Codec macht
 #
 # Presets sind pro Codec eine Tuple von Preset-Dataclass-Instanzen (name, label,
-# description, extra). "Auto" ist ein besonderes Preset (siehe unten) und gilt für JPEG/AVIF/WebP.
+# description, extra). "Auto" ist ein besonderes Preset (siehe unten) und gilt für JPEG/AVIF/HEIC/WebP.
 #
 # HEIC ist ein Eingabeformat. Der reine HEIF-Decoder vermeidet ungenutzte
 # Encoder im Bundle; die Ausgabe-Codecs werden von Pillow bereitgestellt.
@@ -102,9 +102,9 @@ class Preset:
 
 @dataclass(frozen=True)
 class Codec:
-    name: str          # "jpeg", "png", "avif", "webp"
-    label: str         # "JPEG", "PNG", "AVIF", "WebP"
-    extension: str     # ".jpg", ".png", ".avif", ".webp"
+    name: str          # CLI-Schlüssel
+    label: str         # Anzeigename
+    extension: str     # Zielendung samt Punkt
     description: str   # ein Satz für UI / README
     presets: tuple[Preset, ...]
     default_preset: str  # sicherer Default bei Codec-Wechseln
@@ -275,6 +275,24 @@ CODECS: dict[str, Codec] = {
         default_preset="hoch",
         native_extensions=(".avif",),
     ),
+    "avif10": Codec(
+        "avif10", "AVIF (10 Bit)", ".avif", "10 Bit pro Kanal für feinere Tonabstufungen.",
+        AVIF_PRESETS_WITH_AUTO, "hoch", (".avif",),
+    ),
+    "heic": Codec(
+        "heic", "HEIC", ".heic", "HEIC mit dem macOS-Encoder von ImageIO.",
+        tuple(Preset(p.name, p.label, "Adaptive Qualität." if p.name == "auto" else
+                     "Verlustbehaftete HEIC-Kodierung.") for p in JPEG_PRESETS_WITH_AUTO),
+        "hoch", (".heic", ".heif"),
+    ),
+    "jxl": Codec(
+        "jxl", "JPEG XL", ".jxl", "Verlustfrei oder mit geringer Abweichung.",
+        (
+            Preset("hoch", "Hohe Qualität (d 1,0)", "Verlustbehaftete Kodierung mit Distanz 1,0."),
+            Preset("verlustfrei", "Verlustfrei (d 0)", "Bewahrt die vorbereiteten Pixel."),
+            Preset("jpeg", "JPEG rekonstruierbar", "Übernimmt JPEG-Daten ohne private Metadaten oder Skalierung."),
+        ), "hoch", (".jxl",),
+    ),
     "webp": Codec(
         name="webp",
         label="WebP",
@@ -336,7 +354,7 @@ QUALITY_FLOOR = 66  # alles größer als die letzte Schwelle (z.B. 4032-px-iPhon
 
 
 def pick_quality(max_edge: int) -> int:
-    """Adaptive Auto-Qualität (nur für JPEG/AVIF/WebP benutzt)."""
+    """Adaptive Auto-Qualität (nur für JPEG/AVIF/HEIC/WebP benutzt)."""
     for limit, q in QUALITY_STEPS:
         if max_edge <= limit:
             return q
@@ -600,10 +618,13 @@ class ImageOptions:
     target_bytes: int = 0
     allow_target_resize: bool = False
     minimum_target_edge: int = 320
+    preserve_finder_tags: bool = False
 
     def __post_init__(self):
         if type(self.max_edge) is not int or self.max_edge < 0:
             raise ValueError("Die maximale Bildkante muss eine ganze Zahl ab 0 sein.")
+        if type(self.preserve_finder_tags) is not bool:
+            raise ValueError("Finder-Tags erhalten muss ein Wahrheitswert sein.")
         if type(self.preserve_alpha) is not bool:
             raise ValueError("Transparenz erhalten muss ein Wahrheitswert sein.")
         if not isinstance(self.background, str) or not re.fullmatch(r"#[0-9a-fA-F]{6}", self.background):
@@ -620,7 +641,8 @@ class ImageOptions:
     def from_settings(cls, settings: dict) -> ImageOptions:
         return cls(**{key: settings.get(key, value) for key, value in
                       {"max_edge": 0, "preserve_alpha": False, "background": "#FFFFFF",
-                       "target_bytes": 0, "allow_target_resize": False, "minimum_target_edge": 320}.items()})
+                       "target_bytes": 0, "allow_target_resize": False, "minimum_target_edge": 320,
+                       "preserve_finder_tags": False}.items()})
 
 
 def parse_target_size(value: str) -> int:
@@ -735,7 +757,7 @@ def _save_kwargs(
     max_edge: int,
     fixed_quality: int | None,
 ) -> dict[str, Any]:
-    """Erzeugt die tatsächlich verwendeten Pillow-Speicheroptionen."""
+    """Erzeugt die Speicheroptionen für Pillow und die nativen Encoder."""
     if fixed_quality is not None:
         return {
             "format": "JPEG",
@@ -749,6 +771,12 @@ def _save_kwargs(
         return {"format": "JPEG", **_jpeg_save_kwargs(preset_name, auto_q)}
     if codec.name == "png":
         return _png_save_kwargs(preset_name)
+    if codec.name == "avif10":
+        return {"format": "AVIF10", **_avif_save_kwargs(preset_name, auto_q)}
+    if codec.name == "heic":
+        return {"format": "HEIC", "quality": _jpeg_save_kwargs(preset_name, auto_q)["quality"]}
+    if codec.name == "jxl":
+        return {"format": "JXL", "distance": 1.0 if preset_name == "hoch" else 0.0}
     if codec.name == "avif":
         return {"format": "AVIF", **_avif_save_kwargs(preset_name, auto_q)}
     if codec.name == "webp":
@@ -795,13 +823,28 @@ def empty_result(src: Path, codec_name: str, preset_name: str, *, target_bytes: 
     }
 
 
+def _encode_pixels(image: Image.Image, path: Path, kwargs: dict) -> None:
+    fmt = kwargs["format"]
+    if fmt == "HEIC":
+        from app.heic_encoder import encode
+        path.write_bytes(encode(image, kwargs["quality"]))
+    elif fmt == "AVIF10":
+        from app.avif_encoder import encode
+        path.write_bytes(encode(image, kwargs["quality"], speed=kwargs["speed"]))
+    elif fmt == "JXL":
+        from app.jxl_encoder import encode
+        path.write_bytes(encode(image, kwargs["distance"]))
+    else:
+        image.save(path, **kwargs)
+
+
 def encode_with_limit(img: Image.Image, path: Path, codec: Codec, preset_name: str,
                       fixed_quality: int | None, options: ImageOptions, result: dict,
                       on_event: Callable[[str, dict | None], None] | None) -> None:
     result["target_bytes"] = options.target_bytes
     if not options.target_bytes:
         kwargs = _save_kwargs(codec, preset_name, max(img.size), fixed_quality)
-        _prepare_for_preset(img, codec, preset_name).save(path, **kwargs)
+        _encode_pixels(_prepare_for_preset(img, codec, preset_name), path, kwargs)
         result["encoding_attempts"] = 1
         return
 
@@ -826,7 +869,7 @@ def encode_with_limit(img: Image.Image, path: Path, codec: Codec, preset_name: s
             if quality is not None:
                 actual["quality"] = quality
             prepared = _prepare_for_preset(candidate.copy(), codec, preset_name)
-            prepared.save(path, **actual)
+            _encode_pixels(prepared, path, actual)
             size = path.stat().st_size
             smallest = size if smallest is None else min(smallest, size)
             result["smallest_attempt_bytes"] = smallest
@@ -861,14 +904,16 @@ def _process_one(
     result = empty_result(src, codec.name, preset_name, target_bytes=options.target_bytes)
     try:
         if options.preserve_alpha and codec.name == "jpeg":
-            raise ImageInputError("unsupported_alpha", "JPEG kann keine Transparenz erhalten. PNG, AVIF oder WebP wählen.")
+            raise ImageInputError("unsupported_alpha", "JPEG kann keine Transparenz erhalten. PNG, AVIF, HEIC, JPEG XL oder WebP wählen.")
         if not src.is_file():
             raise ImageInputError("source_not_found", "Datei nicht gefunden")
 
         src_bytes = src.stat().st_size
         result["src_bytes"] = src_bytes
 
-        with Image.open(src) as opened:
+        reconstruct = codec.name == "jxl" and preset_name == "jpeg"
+        jpeg_data = src.read_bytes() if reconstruct else None
+        with Image.open(io.BytesIO(jpeg_data) if reconstruct else src) as opened:
             frame_count = getattr(opened, "n_frames", 1)
             if frame_count > 1:
                 raise ImageInputError(
@@ -877,7 +922,22 @@ def _process_one(
                     "Animationen und Mehrbilddateien werden nicht in ein Einzelbild umgewandelt.",
                 )
             opened.load()
-            img = normalize_image(opened, notices=result["warnings"], options=options)
+            if reconstruct and (opened.format != "JPEG" or opened.mode not in ("RGB", "L")
+                                or opened.getexif().get(274, 1) != 1 or "icc_profile" in opened.info
+                                or (options.max_edge and max(opened.size) > options.max_edge)):
+                raise ImageInputError("jpeg_reconstruction_unavailable",
+                    "Die JPEG-Rekonstruktion benötigt ein JPEG ohne Drehung, Farbprofil oder "
+                    "Verkleinerung. Für vorbereitete Pixel bitte „Verlustfrei“ wählen.")
+            if (codec.name == "avif10" and opened.mode in ("I;16", "I;16L", "I;16B", "I;16N")
+                    and "icc_profile" not in opened.info and "transparency" not in opened.info):
+                # Die übliche RGB-Normalisierung würde den Grauverlauf auf 8 Bit reduzieren.
+                img = ImageOps.exif_transpose(opened)
+                if img.mode != "I;16":
+                    # Pillow beschneidet bei direktem Wechsel der Byte-Reihenfolge auf 255.
+                    img = img.convert("I").convert("I;16")
+                img.info = {}
+            else:
+                img = normalize_image(opened, notices=result["warnings"], options=options)
 
         result["source_width"], result["source_height"] = img.size
         if options.max_edge and max(img.size) > options.max_edge:
@@ -909,7 +969,26 @@ def _process_one(
         # den endgueltigen Modus bekommt erst die veroeffentlichte Datei.
         try:
             temp_path.chmod(0o600)
-            encode_with_limit(img, temp_path, codec, preset_name, fixed_quality, options, result, on_event)
+            if reconstruct:
+                from app.jpeg_reconstruction import clean_jpeg
+                from app.jxl_encoder import transcode
+                encoded = transcode(clean_jpeg(jpeg_data))
+                result["encoding_attempts"] = 1
+                if options.target_bytes:
+                    result.update(smallest_attempt_bytes=len(encoded), size_limit_met=len(encoded) <= options.target_bytes)
+                    if not result["size_limit_met"]:
+                        raise ImageInputError("target_size_unreachable",
+                            "Die rekonstruierbare JPEG-Kodierung überschreitet die Zielgröße.")
+                temp_path.write_bytes(encoded)
+            else:
+                encode_with_limit(img, temp_path, codec, preset_name, fixed_quality, options, result, on_event)
+            if options.preserve_finder_tags:
+                from app.finder_tags import copy_tags
+                try:
+                    copy_tags(src, temp_path)
+                except OSError as exc:
+                    result["warnings"].append({"code": "finder_tags_failed",
+                        "message": f"Finder-Tags konnten nicht übertragen werden: {exc}"})
             output_bytes = temp_path.stat().st_size
             # mkstemp legt 0600 an; normale Bildausgaben sollen wie bisher für
             # andere lokale Programme lesbar sein — aber nur so weit, wie die
@@ -987,6 +1066,8 @@ def quality_label(codec_name: str, preset_name: str, quality: int | None) -> str
     """
     if quality is not None:
         return f"q{quality}"
+    if codec_name == "jxl":
+        return {"hoch": "d 1,0", "verlustfrei": "d 0", "jpeg": "JPEG rekonstruierbar"}[preset_name]
     codec = CODECS.get(codec_name)
     if codec is not None:
         for preset in codec.presets:
@@ -1094,6 +1175,7 @@ DEFAULT_SETTINGS = {
     "preset": "hoch",
     "max_edge": 0,
     "preserve_alpha": False,
+    "preserve_finder_tags": False,
     "background": "#FFFFFF",
     "target_bytes": 0,
     "allow_target_resize": False,
@@ -1114,7 +1196,7 @@ def validated_settings(data: dict) -> dict:
     preset = data.get("preset")
     valid = {p.name for p in CODECS[codec].presets}
     settings["preset"] = preset if isinstance(preset, str) and preset in valid else CODECS[codec].default_preset
-    for key in ("max_edge", "preserve_alpha", "background", "target_bytes", "allow_target_resize", "minimum_target_edge"):
+    for key in ("max_edge", "preserve_alpha", "preserve_finder_tags", "background", "target_bytes", "allow_target_resize", "minimum_target_edge"):
         try:
             options = ImageOptions(**{key: data.get(key, DEFAULT_SETTINGS[key])})
         except ValueError:
@@ -1172,7 +1254,7 @@ def save_settings(settings: dict) -> None:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="jpegdrop",
-        description="Erzeugt neben jedem Bild ein platzsparendes, metadatenfreies JPG/PNG/AVIF/WebP.",
+        description="Erzeugt neben jedem Bild ein platzsparendes, metadatenfreies JPG/PNG/AVIF/HEIC/JXL/WebP.",
     )
     parser.add_argument("--version", action="version", version=f"jpegdrop {__version__}")
     parser.add_argument("paths", nargs="*", help="Bilddateien (HEIC/PNG/JPG/TIFF/WEBP/AVIF ...)")
@@ -1191,9 +1273,11 @@ def build_parser() -> argparse.ArgumentParser:
     target.add_argument("--output-subdir", help="Ausgabe-Unterordner unter der jeweiligen Quelle.")
     target.add_argument("--beside", action="store_true", help="Neben der Quelle ablegen, auch bei anders gespeicherter Zielablage.")
     parser.add_argument("--max-edge", type=int, metavar="PIXEL", help="Längere Kante begrenzen, niemals vergrößern; 0 = Originalgröße.")
+    parser.add_argument("--preserve-finder-tags", action=argparse.BooleanOptionalAction,
+                        help="Finder-Tags auf die Ausgabedatei übertragen.")
     alpha = parser.add_mutually_exclusive_group()
     alpha.add_argument("--preserve-alpha", dest="preserve_alpha", action="store_true", default=None,
-                       help="Transparenz für PNG, AVIF oder WebP erhalten.")
+                       help="Transparenz für PNG, AVIF, HEIC, JPEG XL oder WebP erhalten.")
     alpha.add_argument("--flatten-alpha", dest="preserve_alpha", action="store_false",
                        help="Transparenz auf die Hintergrundfarbe legen.")
     parser.add_argument("--background", metavar="#RRGGBB", help="Opake sRGB-Hintergrundfarbe beim Entfernen von Transparenz.")
@@ -1345,9 +1429,11 @@ def main(argv: list[str] | None = None) -> int:
         get_preset(codec, preset_name)
 
     if args.preserve_alpha and codec.name == "jpeg":
-        parser.error("JPEG kann keine Transparenz erhalten. PNG, AVIF oder WebP wählen.")
+        parser.error("JPEG kann keine Transparenz erhalten. PNG, AVIF, HEIC, JPEG XL oder WebP wählen.")
     try:
         options = ImageOptions(
+            preserve_finder_tags=(settings["preserve_finder_tags"] if args.preserve_finder_tags is None
+                                  else args.preserve_finder_tags),
             max_edge=settings["max_edge"] if args.max_edge is None else args.max_edge,
             preserve_alpha=(settings["preserve_alpha"] if args.preserve_alpha is None else args.preserve_alpha)
                            and codec.name != "jpeg",

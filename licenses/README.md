@@ -13,12 +13,14 @@ The build writes `runtime-inventory.json` from the installed packages.
 | libheif | 1.23.0, dynamically linked | LGPL 3, `libheif-COPYING.txt` |
 | libde265 | 1.1.0, dynamically linked | LGPL 3, `LGPL-3.0.txt`, authors |
 | PyObjC Core and Cocoa bindings | 12.2 | MIT, both upstream notices |
+| libjxl with Brotli, Highway and skcms | 0.13.0 and revisions pinned in `tools/build_jxl.py` | BSD 3-Clause, patent grant and dependency notices |
+| libavif and AOM | 1.4.2 and 3.15.3, pinned in `tools/build_avif.py` | libavif and libaom licenses, patent grant and third-party notices |
 | Sparkle | 2.10.0 | MIT and bundled notices, `Sparkle-LICENSE.txt` |
 
 The HEIF wheel's upstream bundled-license notice contains older library
 version references. The versions above come from the loaded libraries and
 are checked during the build. JPEGdrop uses the decoder-only pi-heif wheel;
-it does not bundle an x265 HEIC encoder. Pillow provides the output codecs.
+it does not bundle an x265 HEIC encoder. HEIC output uses the ImageIO framework supplied by macOS.
 
 The CPython notices were taken from the matching full distribution archive,
 whose checksum is recorded in `provenance.json`. Its metadata identifies

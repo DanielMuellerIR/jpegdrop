@@ -42,7 +42,16 @@ def render(source: Path, settings: dict, directory: Path) -> dict:
     with Image.open(local) as opened:
         before = jpegdrop.normalize_image(opened, options=jpegdrop.ImageOptions(preserve_alpha=True))
         before.save(directory / "before.png", compress_level=1)
-    with Image.open(result["target"]) as opened:
+    target = Path(result["target"])
+    if codec.name == "jxl":
+        from app.jxl_encoder import decode
+        preview = decode(target.read_bytes())
+    elif codec.name == "heic":
+        from app.heic_encoder import decode_preview
+        preview = decode_preview(target.read_bytes())
+    else:
+        preview = Image.open(target)
+    with preview as opened:
         opened.load()
         opened.save(directory / "after.png", format="PNG", compress_level=1)
     local.unlink()

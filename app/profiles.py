@@ -102,7 +102,8 @@ def profile_summary(profile: Profile) -> str:
     resize = (f" · weiter verkleinern bis {values['minimum_target_edge']} px"
               if values["target_bytes"] and values["allow_target_resize"] else "")
     folders = "mit Unterordnern" if values["recursive"] else "ohne Unterordner"
-    return f"{codec.label} · {preset.label} · {edge}{limit}{resize}\n{alpha} · {folders}\n{output}"
+    tags = "Finder-Tags erhalten" if values["preserve_finder_tags"] else "ohne Finder-Tags"
+    return f"{codec.label} · {preset.label} · {edge}{limit}{resize}\n{alpha} · {folders} · {tags}\n{output}"
 
 
 class ProfileStore:
