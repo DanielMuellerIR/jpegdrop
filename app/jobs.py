@@ -16,13 +16,14 @@ import json
 import tempfile
 
 import jpegdrop
+from app.i18n import LANGUAGE, tr
 from app.input_plan import InventoryOptions, InventoryCancelled, inventory_inputs
 
 ACTIVE_STATES = frozenset({"queued", "scanning", "running", "cancelling"})
 STATE_LABELS = {
-    "queued": "Wartend", "scanning": "Wird eingelesen …", "running": "Läuft", "cancelling": "Wird abgebrochen …",
-    "completed": "Abgeschlossen", "partial": "Teilweise fehlgeschlagen",
-    "failed": "Fehlgeschlagen", "cancelled": "Abgebrochen",
+    "queued": tr("Wartend"), "scanning": tr("Wird eingelesen …"), "running": tr("Läuft"), "cancelling": tr("Wird abgebrochen …"),
+    "completed": tr("Abgeschlossen"), "partial": tr("Teilweise fehlgeschlagen"),
+    "failed": tr("Fehlgeschlagen"), "cancelled": tr("Abgebrochen"),
 }
 
 
@@ -114,20 +115,20 @@ class JobManager:
     def submit(self, paths: list[str], settings: dict, *, skipped: dict[str, str] | None = None,
                profile_name: str | None = None) -> str:
         if not paths:
-            raise ValueError("Der Auftrag enthält keine Dateien.")
+            raise ValueError(tr("Der Auftrag enthält keine Dateien."))
         codec = jpegdrop.get_codec(settings["codec"])
         preset = jpegdrop.get_preset(codec, settings["preset"])
         options = jpegdrop.ImageOptions.from_settings(settings)
         inventory_options = InventoryOptions.from_settings(settings)
         if codec.name == "jpeg" and options.preserve_alpha:
-            raise ValueError("JPEG kann keine Transparenz erhalten.")
+            raise ValueError(tr("JPEG kann keine Transparenz erhalten."))
         with self._condition:
             if self._closing:
-                raise ValueError("JPEGdrop wird beendet und nimmt keine Aufträge mehr an.")
+                raise ValueError(tr("JPEGdrop wird beendet und nimmt keine Aufträge mehr an."))
             if self._update_paused:
-                raise ValueError("JPEGdrop bereitet ein Update vor. Bitte den Drop nach dem Neustart wiederholen.")
+                raise ValueError(tr("JPEGdrop bereitet ein Update vor. Bitte den Drop nach dem Neustart wiederholen."))
             if sum(job.active for job in self._jobs) >= self.max_active:
-                raise ValueError(f"Die Warteschlange ist voll ({self.max_active} aktive Aufträge).")
+                raise ValueError(tr("Die Warteschlange ist voll ({0} aktive Aufträge).", self.max_active))
             self._number += 1
             job = Job(uuid.uuid4().hex, self._number, tuple(os.path.abspath(p) for p in paths),
                       codec.name, preset.name, options=options, inventory_options=inventory_options,
@@ -200,13 +201,13 @@ class JobManager:
             if index == start and job.publication_attempt_active:
                 result["status"] = "unconfirmed"
                 result["error_code"] = "publication_unconfirmed"
-                result["error"] = "Ausgabe unbestätigt. Vor dem Wiederholen den Zielordner prüfen."
+                result["error"] = tr("Ausgabe unbestätigt. Vor dem Wiederholen den Zielordner prüfen.")
             elif cancelled:
                 result["status"] = "cancelled"
                 result["error_code"] = "cancelled"
             else:
                 result["error_code"] = "worker_failed"
-                result["error"] = job.problem or "Konvertierungsprozess ohne vollständiges Ergebnis beendet."
+                result["error"] = job.problem or tr("Konvertierungsprozess ohne vollständiges Ergebnis beendet.")
             job.results.append(result)
         job.publication_attempt_active = False
 
@@ -252,7 +253,7 @@ class JobManager:
                         result = job.published_result
                         result["warnings"].append({
                             "code": "publication_completed_without_report",
-                            "message": "Datei wurde erzeugt. Die Bereinigung konnte nicht bestätigt werden.",
+                            "message": tr("Datei wurde erzeugt. Die Bereinigung konnte nicht bestätigt werden."),
                         })
                         result["status"] = "warning"
                         self._record_result(job, result)
@@ -290,24 +291,24 @@ class JobManager:
     def _event(self, job: Job, line: bytes) -> None:
         event = json.loads(line)
         if not isinstance(event, dict):
-            raise ValueError("Ungültiges CLI-Ereignis")
+            raise ValueError(tr("Ungültiges CLI-Ereignis"))
         kind = event.get("event")
         with self._condition:
             if kind == "publishing":
                 if (event.get("index") != len(job.results)
                         or len(job.results) >= len(job.paths) or job.publication_started is not None):
-                    raise ValueError("Unstimmige CLI-Veröffentlichung")
+                    raise ValueError(tr("Unstimmige CLI-Veröffentlichung"))
                 job.publication_started = time.monotonic()
             elif kind == "publication_attempt":
                 active = event.get("active")
                 if (event.get("index") != len(job.results) or type(active) is not bool
                         or job.publication_started is None or job.published_result is not None):
-                    raise ValueError("Unstimmiger CLI-Veröffentlichungsversuch")
+                    raise ValueError(tr("Unstimmiger CLI-Veröffentlichungsversuch"))
                 job.publication_attempt_active = active
             elif kind == "image_started":
                 index = event.get("index")
                 if index != len(job.results) or index >= len(job.paths):
-                    raise ValueError("Unstimmiger CLI-Fortschritt")
+                    raise ValueError(tr("Unstimmiger CLI-Fortschritt"))
                 job.current = job.paths[index]
                 job.optimization = None
                 self._changed()
@@ -315,8 +316,8 @@ class JobManager:
                 attempt, maximum = event.get("attempt"), event.get("maximum")
                 if (event.get("index") != len(job.results) or type(attempt) is not int
                         or type(maximum) is not int or not 1 <= attempt <= maximum <= 324):
-                    raise ValueError("Unstimmiger Optimierungsfortschritt")
-                job.optimization = f"Größensuche: {event.get('attempt')} / {event.get('maximum')}"
+                    raise ValueError(tr("Unstimmiger Optimierungsfortschritt"))
+                job.optimization = tr("Größensuche: {0} / {1}", event.get('attempt'), event.get('maximum'))
                 self._changed()
             elif kind in {"published", "result"}:
                 result = event.get("result")
@@ -324,17 +325,17 @@ class JobManager:
                 if (index != len(job.results) or index >= len(job.paths)
                         or not isinstance(result, dict) or result.get("source") != job.paths[index]
                         or not set(jpegdrop.empty_result(Path(""), job.codec, job.preset)) <= result.keys()):
-                    raise ValueError("Unvollständiges CLI-Ergebnis")
+                    raise ValueError(tr("Unvollständiges CLI-Ergebnis"))
                 if kind == "published":
                     if (not job.publication_attempt_active or job.published_result is not None
                             or not isinstance(result.get("target"), str) or not result["target"]
                             or result["error"] or not isinstance(result["warnings"], list)):
-                        raise ValueError("Unstimmiges CLI-Veröffentlichungsergebnis")
+                        raise ValueError(tr("Unstimmiges CLI-Veröffentlichungsergebnis"))
                     job.published_result = result
                 else:
                     self._record_result(job, result)
             elif kind not in {"started", "finished"}:
-                raise ValueError("Unbekanntes CLI-Ereignis")
+                raise ValueError(tr("Unbekanntes CLI-Ereignis"))
 
     def _run(self, job: Job) -> None:
         with tempfile.TemporaryDirectory(prefix=f"jpegdrop-input-{job.id}-") as directory:
@@ -342,7 +343,7 @@ class JobManager:
             plan.write_text(json.dumps([{"source": source, "output_directory": output}
                             for source, output in zip(job.paths, job.output_directories)], ensure_ascii=True))
             if plan.stat().st_size > 32 * 1024 * 1024:
-                raise ValueError("Der Eingabeplan überschreitet 32 MiB.")
+                raise ValueError(tr("Der Eingabeplan überschreitet 32 MiB."))
             try:
                 self._run_plan(job, plan)
             finally:
@@ -363,7 +364,7 @@ class JobManager:
                "--target-resize" if job.options.allow_target_resize else "--no-target-resize",
                "--target-min-edge", str(job.options.minimum_target_edge),
                "--events", "--input-plan", str(plan)]
-        env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1", JPEGDROP_JOB_ID=job.id)
+        env = dict(os.environ, JPEGDROP_LANGUAGE=LANGUAGE, PYTHONDONTWRITEBYTECODE="1", JPEGDROP_JOB_ID=job.id)
         with self._condition:
             if job.cancel_requested:
                 return
@@ -388,8 +389,8 @@ class JobManager:
                                        and now - job.publication_started >= self.publication_timeout)
                 if (now >= deadline or publication_elapsed) and stop_at is None and not stop:
                     with self._condition:
-                        job.problem = ("Zeitlimit der Ausgabe überschritten." if publication_elapsed
-                                       else "Zeitlimit der Konvertierung überschritten.")
+                        job.problem = (tr("Zeitlimit der Ausgabe überschritten.") if publication_elapsed
+                                       else tr("Zeitlimit der Konvertierung überschritten."))
                     stop = True
                 if stop and stop_at is None:
                     self._signal_group(proc, signal.SIGTERM)
@@ -415,7 +416,7 @@ class JobManager:
                             line, buffer = buffer.split(b"\n", 1)
                             self._event(job, line)
                         if len(buffer) > 1024 * 1024:
-                            raise ValueError("CLI-Ereignis überschreitet die Größenbegrenzung")
+                            raise ValueError(tr("CLI-Ereignis überschreitet die Größenbegrenzung"))
                 # Ein Kind darf mit geerbten Pipes den Abschluss nicht verhindern.
                 if proc.poll() is not None:
                     self._signal_group(proc, signal.SIGKILL)
@@ -427,7 +428,7 @@ class JobManager:
                         len(job.results) != len(job.paths)
                         or code != min(sum(bool(r.get("error")) for r in job.results), 125)):
                     job.problem = (stderr.decode("utf-8", "replace").strip()
-                                   or f"Konvertierungsprozess beendet (Exit {code}).")
+                                   or tr("Konvertierungsprozess beendet (Exit {0}).", code))
         finally:
             # Bei einem Protokollfehler den Encoder beenden. Wurde schon
             # SIGKILL gesendet, darf nur der Rest der ersten Frist verstreichen.
@@ -475,5 +476,5 @@ class JobManager:
         except OSError:
             pass
         with self._condition:
-            message = "Temporäre Auftragsdateien konnten nicht vollständig entfernt werden."
+            message = tr("Temporäre Auftragsdateien konnten nicht vollständig entfernt werden.")
             job.problem = f"{job.problem} {message}" if job.problem else message

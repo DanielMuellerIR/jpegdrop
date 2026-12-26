@@ -56,10 +56,13 @@ from PIL import Image, ImageOps, ImageCms, ImageMath
 # -I entfernt auch das Skriptverzeichnis. Nur die eigenen, im Bundle versiegelten
 # Nachbarmodule zulassen; fremde PYTHONPATH-Verzeichnisse bleiben ausgeschlossen.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from app import finder_tags
+from app.i18n import LANGUAGE, tr
+from app.avif_encoder import Color16, ColorDecoderUnavailable, prepare_color
 from app.input_plan import (IMAGE_EXTENSIONS, InventoryOptions, InputEntry,
                             inventory_inputs, MAX_IMAGES)
 
-__version__ = "2.13.0"
+__version__ = "2.13.2"
 
 # HEIC/HEIF-Decoder bei Pillow registrieren (für iPhone-Aufnahmen).
 # Optional gehalten: fehlt das Paket, läuft alles außer HEIC weiter.
@@ -118,20 +121,20 @@ class Codec:
 # Erklärung "Auto": die klassische adaptive Kurve aus v1.0
 # (große Bilder aggressiver komprimieren).
 JPEG_PRESETS = (
-    Preset("maximal",    "Maximal (q95)",     "Höchste JPEG-Qualität; weiterhin verlustbehaftet, kein Archivoriginal.", None),
-    Preset("hoch",       "Hoch (q85)",        "Sehr gute Qualität, normale Dateigröße.",         None),
-    Preset("mittel",     "Mittel (q70)",      "Guter Allround-Sweet-Spot.",                     None),
-    Preset("klein",      "Klein (q55)",       "Spürbar kleiner, fürs Web / Messenger.",         None),
-    Preset("sehr_klein", "Sehr klein (q30)",  "Aggressiv komprimiert, sichtbarer Verlust.",     None),
-    Preset("superklein", "Superklein (q15)",  "Minimalkonvert — fast nur noch Farbflächen.",    None),
+    Preset("maximal",    tr("Maximal (q95)"),     tr("Höchste JPEG-Qualität; weiterhin verlustbehaftet, kein Archivoriginal."), None),
+    Preset("hoch",       tr("Hoch (q85)"),        tr("Sehr gute Qualität, normale Dateigröße."),         None),
+    Preset("mittel",     tr("Mittel (q70)"),      tr("Guter Allround-Sweet-Spot."),                     None),
+    Preset("klein",      tr("Klein (q55)"),       tr("Spürbar kleiner, fürs Web / Messenger."),         None),
+    Preset("sehr_klein", tr("Sehr klein (q30)"),  tr("Aggressiv komprimiert, sichtbarer Verlust."),     None),
+    Preset("superklein", tr("Superklein (q15)"),  tr("Minimalkonvert — fast nur noch Farbflächen."),    None),
 )
 
 # "Auto" als expliziter Eintrag in der Preset-Liste mit Namen "auto",
 # damit UI / CLI einheitlich damit umgehen können.
 JPEG_PRESETS_WITH_AUTO = (
     Preset(
-        "auto", "Auto (adaptive Kurve)",
-        "Klassisch: kleine Bilder hochwertig, große Bilder aggressiver komprimiert (v1.0-Verhalten).",
+        "auto", tr("Auto (adaptive Kurve)"),
+        tr("Klassisch: kleine Bilder hochwertig, große Bilder aggressiver komprimiert (v1.0-Verhalten)."),
         None,
     ),
 ) + JPEG_PRESETS
@@ -156,14 +159,14 @@ def _jpeg_save_kwargs(preset_name: str, auto_quality: int) -> dict[str, Any]:
 # (deutlich kleiner, sichtbarer Verlust bei Fotos, ok fürs Web/UI).
 PNG_PRESETS = (
     Preset(
-        "verlustfrei", "Verlustfreie PNG-Kodierung",
-        "Keine zusätzlichen Kodierverluste nach Farb-, Transparenz- und Größenoptionen.",
+        "verlustfrei", tr("Verlustfreie PNG-Kodierung"),
+        tr("Keine zusätzlichen Kodierverluste nach Farb-, Transparenz- und Größenoptionen."),
         None,
     ),
     Preset(
-        "klein_256", "Klein (256 Farben)",
-        "Paletten-PNG mit 256 Farben; Farb- und Alphastufen können reduziert werden. Für Fotos sichtbarer Verlust, "
-        "für UI-Grafiken/Illustrationen oft kaum sichtbar — und deutlich kleiner.",
+        "klein_256", tr("Klein (256 Farben)"),
+        tr("Paletten-PNG mit 256 Farben; Farb- und Alphastufen können reduziert werden. Für Fotos sichtbarer Verlust, "
+        "für UI-Grafiken/Illustrationen oft kaum sichtbar — und deutlich kleiner."),
         {"palette_colors": 256},
     ),
 )
@@ -172,7 +175,7 @@ PNG_PRESETS = (
 # den Namen aus Konsistenzgründen als No-op-Preset zu, das aufs verlustfreie
 # Preset mapped.
 PNG_PRESETS_WITH_AUTO = (
-    Preset("auto", "Auto (= PNG verlustfrei kodiert)", "Identisch mit verlustfreier PNG-Kodierung nach der Bildvorbereitung.", None),
+    Preset("auto", tr("Auto (= PNG verlustfrei kodiert)"), tr("Identisch mit verlustfreier PNG-Kodierung nach der Bildvorbereitung."), None),
 ) + PNG_PRESETS
 
 
@@ -182,22 +185,22 @@ def _png_save_kwargs(preset_name: str) -> dict[str, Any]:
         return {"format": "PNG", "optimize": True}
     if preset_name == "klein_256":
         return {"format": "PNG", "optimize": True}
-    raise ValueError(f"Unbekanntes PNG-Preset: {preset_name}")
+    raise ValueError(tr("Unbekanntes PNG-Preset: {0}", preset_name))
 
 
 # -- AVIF --------------------------------------------------------------------
 # Sehr ähnlich zu JPEG in der Preset-Aufteilung, aber AVIF komprimiert
 # bei gleichem q-Wert deutlich besser. HEIC-Ersatz.
 AVIF_PRESETS = (
-    Preset("maximal",    "Maximal (q90)",     "Höchste Qualität.",                            None),
-    Preset("hoch",       "Hoch (q70)",        "Sehr gute Qualität, kleiner als JPEG.",        None),
-    Preset("mittel",     "Mittel (q55)",      "Guter Allround-Sweet-Spot.",                   None),
-    Preset("klein",      "Klein (q40)",       "Web-/Messenger-tauglich.",                     None),
-    Preset("sehr_klein", "Sehr klein (q25)",  "Aggressiv klein.",                             None),
-    Preset("superklein", "Superklein (q15)",  "Minimalkonvert.",                              None),
+    Preset("maximal",    tr("Maximal (q90)"),     tr("Höchste Qualität."),                            None),
+    Preset("hoch",       tr("Hoch (q70)"),        tr("Sehr gute Qualität, kleiner als JPEG."),        None),
+    Preset("mittel",     tr("Mittel (q55)"),      tr("Guter Allround-Sweet-Spot."),                   None),
+    Preset("klein",      tr("Klein (q40)"),       tr("Web-/Messenger-tauglich."),                     None),
+    Preset("sehr_klein", tr("Sehr klein (q25)"),  tr("Aggressiv klein."),                             None),
+    Preset("superklein", tr("Superklein (q15)"),  tr("Minimalkonvert."),                              None),
 )
 AVIF_PRESETS_WITH_AUTO = (
-    Preset("auto", "Auto (adaptive Kurve)", "Wie bei JPEG: große Bilder aggressiver komprimieren.", None),
+    Preset("auto", tr("Auto (adaptive Kurve)"), tr("Wie bei JPEG: große Bilder aggressiver komprimieren."), None),
 ) + AVIF_PRESETS
 
 
@@ -218,16 +221,16 @@ def _avif_save_kwargs(preset_name: str, auto_quality: int) -> dict[str, Any]:
 # -- WebP --------------------------------------------------------------------
 # Optionaler Codec, in Pillow direkt dabei. Hat verlustfrei + verlustbehaftet.
 WEBP_PRESETS = (
-    Preset("verlustfrei", "Verlustfreies WebP", "Keine Kodierverluste nach der gewählten Bildvorbereitung; auch transparente Pixel bleiben erhalten.", None),
-    Preset("maximal",    "Maximal (q90)",     "Höchste Qualität.",         None),
-    Preset("hoch",       "Hoch (q75)",        "Sehr gute Qualität.",       None),
-    Preset("mittel",     "Mittel (q60)",      "Guter Sweet-Spot.",         None),
-    Preset("klein",      "Klein (q45)",       "Web/Messenger.",            None),
-    Preset("sehr_klein", "Sehr klein (q30)",  "Aggressiv.",                None),
-    Preset("superklein", "Superklein (q15)",  "Minimalkonvert.",           None),
+    Preset("verlustfrei", tr("Verlustfreies WebP"), tr("Keine Kodierverluste nach der gewählten Bildvorbereitung; auch transparente Pixel bleiben erhalten."), None),
+    Preset("maximal",    tr("Maximal (q90)"),     tr("Höchste Qualität."),         None),
+    Preset("hoch",       tr("Hoch (q75)"),        tr("Sehr gute Qualität."),       None),
+    Preset("mittel",     tr("Mittel (q60)"),      tr("Guter Sweet-Spot."),         None),
+    Preset("klein",      tr("Klein (q45)"),       tr("Web/Messenger."),            None),
+    Preset("sehr_klein", tr("Sehr klein (q30)"),  tr("Aggressiv."),                None),
+    Preset("superklein", tr("Superklein (q15)"),  tr("Minimalkonvert."),           None),
 )
 WEBP_PRESETS_WITH_AUTO = (
-    Preset("auto", "Auto (adaptive Kurve)", "Adaptive Qualitätskurve wie bei JPEG.", None),
+    Preset("auto", tr("Auto (adaptive Kurve)"), tr("Adaptive Qualitätskurve wie bei JPEG."), None),
 ) + WEBP_PRESETS
 
 
@@ -252,7 +255,7 @@ CODECS: dict[str, Codec] = {
         name="jpeg",
         label="JPEG",
         extension=".jpg",
-        description="Universell kompatibel. Verlustbehaftet. Kein Alpha.",
+        description=tr("Universell kompatibel. Verlustbehaftet. Kein Alpha."),
         presets=JPEG_PRESETS_WITH_AUTO,
         default_preset="hoch",
         native_extensions=(".jpg", ".jpeg"),
@@ -261,7 +264,7 @@ CODECS: dict[str, Codec] = {
         name="png",
         label="PNG",
         extension=".png",
-        description="Verlustfreie Kodierung nach Bildvorbereitung; optional mit Transparenz.",
+        description=tr("Verlustfreie Kodierung nach Bildvorbereitung; optional mit Transparenz."),
         presets=PNG_PRESETS_WITH_AUTO,
         default_preset="verlustfrei",
         native_extensions=(".png",),
@@ -270,34 +273,34 @@ CODECS: dict[str, Codec] = {
         name="avif",
         label="AVIF",
         extension=".avif",
-        description="Modern, sehr effizient. HEIC-Ersatz. macOS Sonoma+ nativ lesbar.",
+        description=tr("Modern, sehr effizient. HEIC-Ersatz. macOS Sonoma+ nativ lesbar."),
         presets=AVIF_PRESETS_WITH_AUTO,
         default_preset="hoch",
         native_extensions=(".avif",),
     ),
     "avif10": Codec(
-        "avif10", "AVIF (10 Bit)", ".avif", "10 Bit pro Kanal für feinere Tonabstufungen.",
+        "avif10", tr("AVIF (10 Bit)"), ".avif", tr("10 Bit pro Kanal für feinere Tonabstufungen."),
         AVIF_PRESETS_WITH_AUTO, "hoch", (".avif",),
     ),
     "heic": Codec(
-        "heic", "HEIC", ".heic", "HEIC mit dem macOS-Encoder von ImageIO.",
-        tuple(Preset(p.name, p.label, "Adaptive Qualität." if p.name == "auto" else
-                     "Verlustbehaftete HEIC-Kodierung.") for p in JPEG_PRESETS_WITH_AUTO),
+        "heic", "HEIC", ".heic", tr("HEIC mit dem macOS-Encoder von ImageIO."),
+        tuple(Preset(p.name, p.label, tr("Adaptive Qualität.") if p.name == "auto" else
+                     tr("Verlustbehaftete HEIC-Kodierung.")) for p in JPEG_PRESETS_WITH_AUTO),
         "hoch", (".heic", ".heif"),
     ),
     "jxl": Codec(
-        "jxl", "JPEG XL", ".jxl", "Verlustfrei oder mit geringer Abweichung.",
+        "jxl", "JPEG XL", ".jxl", tr("Verlustfrei oder mit geringer Abweichung."),
         (
-            Preset("hoch", "Hohe Qualität (d 1,0)", "Verlustbehaftete Kodierung mit Distanz 1,0."),
-            Preset("verlustfrei", "Verlustfrei (d 0)", "Bewahrt die vorbereiteten Pixel."),
-            Preset("jpeg", "JPEG rekonstruierbar", "Übernimmt JPEG-Daten ohne private Metadaten oder Skalierung."),
+            Preset("hoch", tr("Hohe Qualität (d 1,0)"), tr("Verlustbehaftete Kodierung mit Distanz 1,0.")),
+            Preset("verlustfrei", tr("Verlustfrei (d 0)"), tr("Bewahrt die vorbereiteten Pixel.")),
+            Preset("jpeg", tr("JPEG rekonstruierbar"), tr("Übernimmt JPEG-Daten ohne private Metadaten oder Skalierung.")),
         ), "hoch", (".jxl",),
     ),
     "webp": Codec(
         name="webp",
         label="WebP",
         extension=".webp",
-        description="Effizient, breit unterstützt. Verlustbehaftet oder verlustfrei, optional mit Transparenz.",
+        description=tr("Effizient, breit unterstützt. Verlustbehaftet oder verlustfrei, optional mit Transparenz."),
         presets=WEBP_PRESETS_WITH_AUTO,
         default_preset="hoch",
         native_extensions=(".webp",),
@@ -311,28 +314,41 @@ def get_codec(name: str) -> Codec:
         return CODECS[name.lower()]
     except KeyError:
         valid = ", ".join(sorted(CODECS))
-        raise SystemExit(f"Unbekannter Codec '{name}'. Verfügbar: {valid}") from None
+        raise SystemExit(tr("Unbekannter Codec '{0}'. Verfügbar: {1}", name, valid)) from None
+
+
+# Auch englische CLI-Aufrufe müssen nach einem Sprachwechsel funktionieren.
+# Einstellungen und JSON behalten die seit Version 2 verwendeten Schlüssel.
+PRESET_ALIASES = {
+    "maximal": "maximum", "hoch": "high", "mittel": "medium", "klein": "small",
+    "sehr_klein": "very_small", "superklein": "smallest",
+    "verlustfrei": "lossless", "klein_256": "small_256",
+}
+
+
+def preset_cli_name(name: str) -> str:
+    return PRESET_ALIASES.get(name, name) if LANGUAGE == "en" else name
 
 
 def get_preset(codec: Codec, name: str) -> Preset:
     """Preset per Name innerhalb eines Codecs."""
     for p in codec.presets:
-        if p.name == name:
+        if p.name == name or PRESET_ALIASES.get(p.name) == name:
             return p
-    valid = ", ".join(p.name for p in codec.presets)
+    valid = ", ".join(preset_cli_name(p.name) for p in codec.presets)
     raise SystemExit(
-        f"Unbekanntes Preset '{name}' für Codec '{codec.name}'. Verfügbar: {valid}"
+        tr("Unbekanntes Preset '{0}' für Codec '{1}'. Verfügbar: {2}", name, codec.name, valid)
     )
 
 
 def list_presets_text() -> str:
     """Schöner Text für `jpegdrop.py --list-presets` (auch für die UI)."""
-    lines = ["Verfügbare Codecs und Presets:", ""]
+    lines = [tr("Verfügbare Codecs und Presets:"), ""]
     for codec in CODECS.values():
         lines.append(f"  {codec.label}  (--codec {codec.name})")
         lines.append(f"    {codec.description}")
         for p in codec.presets:
-            lines.append(f"    - {p.name:12s}  {p.label}")
+            lines.append(f"    - {preset_cli_name(p.name):12s}  {p.label}")
             if p.description:
                 lines.append(f"                  {p.description}")
         lines.append("")
@@ -547,7 +563,7 @@ def _rename_exclusive(source: Path, target: Path) -> None:
 
     rename = _exclusive_rename(sys.platform)
     if rename is None:
-        raise OSError(errno.ENOTSUP, "Keine exklusive Umbenennung verfügbar", target)
+        raise OSError(errno.ENOTSUP, tr("Keine exklusive Umbenennung verfügbar"), target)
     if rename(os.fsencode(source), os.fsencode(target)) != 0:
         error = ctypes.get_errno()
         raise OSError(error, os.strerror(error), target)
@@ -596,7 +612,7 @@ def publish_unique(
                 hardlink_supported = False
                 continue
             if not hardlink_supported and exc.errno in unsupported_link_errors | {errno.ENOSYS, errno.EINVAL}:
-                raise OSError(exc.errno, "Der Zielordner unterstützt keine atomare Veröffentlichung ohne Überschreiben", candidate) from exc
+                raise OSError(exc.errno, tr("Der Zielordner unterstützt keine atomare Veröffentlichung ohne Überschreiben"), candidate) from exc
             raise
         return candidate
 
@@ -622,20 +638,20 @@ class ImageOptions:
 
     def __post_init__(self):
         if type(self.max_edge) is not int or self.max_edge < 0:
-            raise ValueError("Die maximale Bildkante muss eine ganze Zahl ab 0 sein.")
+            raise ValueError(tr("Die maximale Bildkante muss eine ganze Zahl ab 0 sein."))
         if type(self.preserve_finder_tags) is not bool:
-            raise ValueError("Finder-Tags erhalten muss ein Wahrheitswert sein.")
+            raise ValueError(tr("Finder-Tags erhalten muss ein Wahrheitswert sein."))
         if type(self.preserve_alpha) is not bool:
-            raise ValueError("Transparenz erhalten muss ein Wahrheitswert sein.")
+            raise ValueError(tr("Transparenz erhalten muss ein Wahrheitswert sein."))
         if not isinstance(self.background, str) or not re.fullmatch(r"#[0-9a-fA-F]{6}", self.background):
-            raise ValueError("Die Hintergrundfarbe muss als #RRGGBB angegeben werden.")
+            raise ValueError(tr("Die Hintergrundfarbe muss als #RRGGBB angegeben werden."))
         object.__setattr__(self, "background", self.background.upper())
         if type(self.target_bytes) is not int or self.target_bytes < 0:
-            raise ValueError("Die Zielgröße muss eine ganze Bytezahl ab 0 sein.")
+            raise ValueError(tr("Die Zielgröße muss eine ganze Bytezahl ab 0 sein."))
         if type(self.allow_target_resize) is not bool:
-            raise ValueError("Zusätzliche Verkleinerung muss ein Wahrheitswert sein.")
+            raise ValueError(tr("Zusätzliche Verkleinerung muss ein Wahrheitswert sein."))
         if type(self.minimum_target_edge) is not int or self.minimum_target_edge < 1:
-            raise ValueError("Die Mindestkante muss eine positive ganze Pixelzahl sein.")
+            raise ValueError(tr("Die Mindestkante muss eine positive ganze Pixelzahl sein."))
 
     @classmethod
     def from_settings(cls, settings: dict) -> ImageOptions:
@@ -648,7 +664,7 @@ class ImageOptions:
 def parse_target_size(value: str) -> int:
     match = re.fullmatch(r"\s*(\d+(?:[.,]\d+)?|[.,]\d+)\s*(B|KB|MB|KiB|MiB)?\s*", value, re.IGNORECASE)
     if not match:
-        raise ValueError("Zielgröße als Zahl mit B, KB, MB, KiB oder MiB angeben; 0 deaktiviert das Limit.")
+        raise ValueError(tr("Zielgröße als Zahl mit B, KB, MB, KiB oder MiB angeben; 0 deaktiviert das Limit."))
     try:
         amount = Decimal(match[1].replace(",", "."))
         with localcontext() as context:
@@ -656,10 +672,45 @@ def parse_target_size(value: str) -> int:
             result = int(amount * {"b": 1, "kb": 1000, "mb": 1_000_000,
                                    "kib": 1024, "mib": 1_048_576}[(match[2] or "B").lower()])
     except (InvalidOperation, ValueError, OverflowError):
-        raise ValueError("Ungültige Zielgröße.") from None
+        raise ValueError(tr("Ungültige Zielgröße.")) from None
     if amount > 0 and result < 1:
-        raise ValueError("Eine aktive Zielgröße muss mindestens ein Byte betragen.")
+        raise ValueError(tr("Eine aktive Zielgröße muss mindestens ein Byte betragen."))
     return result
+
+
+def _warn_flattened(notices: list[dict], options: ImageOptions) -> None:
+    notices.append({
+        "code": "transparency_flattened",
+        "message": (tr("Transparenz wurde auf weißem Hintergrund entfernt.")
+                    if options.background == "#FFFFFF" else
+                    tr("Transparenz wurde auf Hintergrund {0} entfernt.", options.background)),
+    })
+
+
+def _avif_color_image(opened: Image.Image, data: bytes, options: ImageOptions,
+                      notices: list[dict]) -> Color16 | Image.Image:
+    # Core Image kann ein beschädigtes Profil durch einen Standardfarbraum
+    # ersetzen. Vorab prüfen, ob ein RGB-Transform überhaupt möglich ist.
+    if "icc_profile" in opened.info:
+        try:
+            profile = ImageCms.ImageCmsProfile(io.BytesIO(opened.info["icc_profile"]))
+            ImageCms.buildTransform(profile, ImageCms.createProfile("sRGB"), "RGB", "RGB")
+        except (ImageCms.PyCMSError, OSError, TypeError, ValueError) as exc:
+            raise ImageInputError("invalid_color_profile",
+                tr("Das eingebettete Farbprofil ist unlesbar oder passt nicht zum Bild.")) from exc
+    alpha = options.preserve_alpha and ("A" in opened.getbands() or "transparency" in opened.info)
+    size = opened.size
+    opened.close()  # Prüfdekodierung vor dem großen 16-Bit-Puffer freigeben.
+    try:
+        image, transparent = prepare_color(data, size, alpha, options.background)
+    except ColorDecoderUnavailable:
+        notices.append({"code": "avif_input_8bit",
+            "message": tr("Core Image kann diese Quelle nicht lesen. Die Farbdaten werden mit 8 Bit pro Kanal übernommen.")})
+        with Image.open(io.BytesIO(data)) as fallback:
+            return normalize_image(fallback, notices=notices, options=options)
+    if transparent and not alpha:
+        _warn_flattened(notices, options)
+    return image
 
 
 def normalize_image(img: Image.Image, *, notices: list[dict] | None = None,
@@ -703,7 +754,7 @@ def normalize_image(img: Image.Image, *, notices: list[dict] | None = None,
     if icc is not None:
         try:
             if not isinstance(icc, (bytes, bytearray, memoryview)):
-                raise ValueError("Ungültiger ICC-Datentyp")
+                raise ValueError(tr("Ungültiger ICC-Datentyp"))
             src_profile = ImageCms.ImageCmsProfile(io.BytesIO(icc))
             srgb_profile = ImageCms.createProfile("sRGB")
             # Ein Grauprofil benötigt L als Eingang; LA kann LittleCMS nicht
@@ -724,8 +775,8 @@ def normalize_image(img: Image.Image, *, notices: list[dict] | None = None,
         except (ImageCms.PyCMSError, OSError, ValueError) as exc:
             raise ImageInputError(
                 "invalid_color_profile",
-                "Das eingebettete Farbprofil ist unlesbar oder passt nicht zum Bild. "
-                "Eine verlässliche Umrechnung nach sRGB ist nicht möglich.",
+                tr("Das eingebettete Farbprofil ist unlesbar oder passt nicht zum Bild. "
+                "Eine verlässliche Umrechnung nach sRGB ist nicht möglich."),
             ) from exc
 
     # 3) Alpha ausdrücklich erhalten oder vor der Skalierung zusammensetzen.
@@ -735,12 +786,7 @@ def normalize_image(img: Image.Image, *, notices: list[dict] | None = None,
             img.info = {}
             return img
         if notices is not None and img.getchannel("A").getextrema()[0] < 255:
-            notices.append({
-                "code": "transparency_flattened",
-                "message": ("Transparenz wurde auf weißem Hintergrund entfernt."
-                            if options.background == "#FFFFFF" else
-                            f"Transparenz wurde auf Hintergrund {options.background} entfernt."),
-            })
+            _warn_flattened(notices, options)
         background = Image.new("RGBA", img.size, options.background)
         img = Image.alpha_composite(background, img).convert("RGB")
     elif img.mode != "RGB":
@@ -781,7 +827,7 @@ def _save_kwargs(
         return {"format": "AVIF", **_avif_save_kwargs(preset_name, auto_q)}
     if codec.name == "webp":
         return {"format": "WEBP", **_webp_save_kwargs(preset_name, auto_q)}
-    raise SystemExit(f"Interner Fehler: Codec '{codec.name}' hat keinen Save-Builder.")
+    raise SystemExit(tr("Interner Fehler: Codec '{0}' hat keinen Save-Builder.", codec.name))
 
 
 def _prepare_for_preset(
@@ -823,13 +869,16 @@ def empty_result(src: Path, codec_name: str, preset_name: str, *, target_bytes: 
     }
 
 
-def _resize_to_edge(image: Image.Image, edge: int) -> None:
+def _resize_to_edge(image: Image.Image | Color16, edge: int) -> Image.Image | Color16:
+    if isinstance(image, Color16):
+        return image.resized(edge)
     # Die optionale Vorverkleinerung mit reduce() unterstützt kein I;16.
     image.thumbnail((edge, edge), Image.Resampling.LANCZOS,
                     reducing_gap=None if image.mode == "I;16" else 2.0)
+    return image
 
 
-def _encode_pixels(image: Image.Image, path: Path, kwargs: dict) -> None:
+def _encode_pixels(image: Image.Image | Color16, path: Path, kwargs: dict) -> None:
     fmt = kwargs["format"]
     if fmt == "HEIC":
         from app.heic_encoder import encode
@@ -844,7 +893,7 @@ def _encode_pixels(image: Image.Image, path: Path, kwargs: dict) -> None:
         image.save(path, **kwargs)
 
 
-def encode_with_limit(img: Image.Image, path: Path, codec: Codec, preset_name: str,
+def encode_with_limit(img: Image.Image | Color16, path: Path, codec: Codec, preset_name: str,
                       fixed_quality: int | None, options: ImageOptions, result: dict,
                       on_event: Callable[[str, dict | None], None] | None) -> None:
     result["target_bytes"] = options.target_bytes
@@ -859,9 +908,9 @@ def encode_with_limit(img: Image.Image, path: Path, codec: Codec, preset_name: s
     size_count = 4 if options.allow_target_resize and minimum < edge else 1
     smallest = None
     for size_index in range(size_count):
-        candidate = img.copy()
+        candidate = img if isinstance(img, Color16) else img.copy()
         if edge < max(img.size):
-            _resize_to_edge(candidate, edge)
+            candidate = _resize_to_edge(candidate, edge)
         kwargs = _save_kwargs(codec, preset_name, max(candidate.size), fixed_quality)
         upper = kwargs.get("quality")
         qualities = (range(upper, 14, -1) if upper is not None and fixed_quality is None
@@ -874,7 +923,8 @@ def encode_with_limit(img: Image.Image, path: Path, codec: Codec, preset_name: s
             actual = dict(kwargs)
             if quality is not None:
                 actual["quality"] = quality
-            prepared = _prepare_for_preset(candidate.copy(), codec, preset_name)
+            prepared = (candidate if isinstance(candidate, Color16)
+                        else _prepare_for_preset(candidate.copy(), codec, preset_name))
             _encode_pixels(prepared, path, actual)
             size = path.stat().st_size
             smallest = size if smallest is None else min(smallest, size)
@@ -888,11 +938,27 @@ def encode_with_limit(img: Image.Image, path: Path, codec: Codec, preset_name: s
             break
         edge = (minimum if size_index == size_count - 2 else
                 max(minimum, min(edge - 1, int(edge * min(.85, math.sqrt(options.target_bytes / smallest) * .95)))))
+    raise _unreachable_size(result, options.target_bytes, smallest)
+
+
+def _unreachable_size(result: dict, target_bytes: int, smallest: int) -> ImageInputError:
     result.update(size_limit_met=False, quality=None, output_width=None, output_height=None,
                   max_edge=None, resized=False, alpha_preserved=False)
-    raise ImageInputError("target_size_unreachable",
-        f"Zielgröße {options.target_bytes} Byte nicht erreichbar. Kleinster geprüfter Kandidat: "
-        f"{smallest} Byte; keine Ausgabe erzeugt.")
+    return ImageInputError("target_size_unreachable",
+        tr("Zielgröße {0} Byte nicht erreichbar. Kleinster geprüfter Kandidat: {1} Byte; keine Ausgabe erzeugt.", target_bytes, smallest))
+
+
+_MAX_NATIVE_SOURCE_BYTES = 256 * 1024 * 1024
+
+
+def _source_bytes(file, initial: os.stat_result) -> bytes:
+    # Die nativen Bibliotheken übernehmen Dateien als zusammenhängenden Puffer.
+    file.seek(0)
+    data = file.read(initial.st_size + 1)
+    final = os.fstat(file.fileno())
+    if len(data) != initial.st_size or final.st_size != initial.st_size or final.st_mtime_ns != initial.st_mtime_ns:
+        raise ImageInputError("source_changed", tr("Die Quelldatei wurde beim Lesen verändert."))
+    return data
 
 
 def _process_one(
@@ -910,52 +976,86 @@ def _process_one(
     result = empty_result(src, codec.name, preset_name, target_bytes=options.target_bytes)
     try:
         if options.preserve_alpha and codec.name == "jpeg":
-            raise ImageInputError("unsupported_alpha", "JPEG kann keine Transparenz erhalten. PNG, AVIF, HEIC, JPEG XL oder WebP wählen.")
+            raise ImageInputError("unsupported_alpha", tr("JPEG kann keine Transparenz erhalten. PNG, AVIF, HEIC, JPEG XL oder WebP wählen."))
         if not src.is_file():
-            raise ImageInputError("source_not_found", "Datei nicht gefunden")
-
-        src_bytes = src.stat().st_size
-        result["src_bytes"] = src_bytes
+            raise ImageInputError("source_not_found", tr("Datei nicht gefunden"))
 
         reconstruct = codec.name == "jxl" and preset_name == "jpeg"
-        jpeg_data = src.read_bytes() if reconstruct else None
-        with Image.open(io.BytesIO(jpeg_data) if reconstruct else src) as opened:
-            frame_count = getattr(opened, "n_frames", 1)
-            if frame_count > 1:
-                raise ImageInputError(
-                    "multiple_images",
-                    f"{opened.format or 'Bilddatei'} enthält {frame_count} Bilder/Seiten. "
-                    "Animationen und Mehrbilddateien werden nicht in ein Einzelbild umgewandelt.",
-                )
-            opened.load()
-            if reconstruct and (opened.format != "JPEG" or opened.mode not in ("RGB", "L")
-                                or opened.getexif().get(274, 1) != 1 or "icc_profile" in opened.info
-                                or (options.max_edge and max(opened.size) > options.max_edge)):
-                raise ImageInputError("jpeg_reconstruction_unavailable",
-                    "Die JPEG-Rekonstruktion benötigt ein JPEG ohne Drehung, Farbprofil oder "
-                    "Verkleinerung. Für vorbereitete Pixel bitte „Verlustfrei“ wählen.")
-            if (codec.name == "avif10" and opened.mode in ("I;16", "I;16L", "I;16B", "I;16N")
-                    and "icc_profile" not in opened.info and "transparency" not in opened.info):
-                # Die übliche RGB-Normalisierung würde den Grauverlauf auf 8 Bit reduzieren.
-                img = ImageOps.exif_transpose(opened)
-                if img.mode != "I;16":
-                    # Pillow beschneidet bei direktem Wechsel der Byte-Reihenfolge auf 255.
-                    img = img.convert("I").convert("I;16")
-                img.info = {}
-            else:
-                img = normalize_image(opened, notices=result["warnings"], options=options)
+        tags = None
+        source_data = None
+        img = None
+        with src.open("rb") as source:
+            initial = os.fstat(source.fileno())
+            result["src_bytes"] = initial.st_size
+            if reconstruct or codec.name == "avif10":
+                if initial.st_size > _MAX_NATIVE_SOURCE_BYTES:
+                    raise ImageInputError("source_too_large", tr("Diese Kodierung unterstützt Quelldateien bis 256 MiB."))
+                # AVIF und HEIF lesen schon beim Öffnen die ganze Datei. Pillow
+                # und der native Decoder prüfen bzw. verwenden denselben Puffer.
+                source_data = _source_bytes(source, initial)
+            image_source = io.BytesIO(source_data) if source_data is not None else source
+            with Image.open(image_source) as opened:
+                frame_count = getattr(opened, "n_frames", 1)
+                if frame_count > 1:
+                    raise ImageInputError(
+                        "multiple_images",
+                        tr("{0} enthält {1} Bilder/Seiten. Animationen und Mehrbilddateien werden nicht in ein Einzelbild umgewandelt.", opened.format or tr("Bilddatei"), frame_count),
+                    )
+                native_color = (codec.name == "avif10" and opened.mode in ("RGB", "RGBA", "RGBa")
+                                and opened.format in ("PNG", "TIFF", "HEIF", "AVIF", "JPEG2000", "JPEG"))
+                if native_color and opened.format == "AVIF":
+                    # macOS 12 hat keinen nativen AVIF-Decoder.
+                    from platform import mac_ver
+                    if mac_ver()[0].split(".")[0] == "12":
+                        native_color = False
+                        result["warnings"].append({"code": "avif_input_8bit",
+                            "message": tr("Unter macOS 12 wird die AVIF-Quelle mit 8 Bit pro Kanal gelesen.")})
+                if options.preserve_finder_tags:
+                    try:
+                        tags = finder_tags.read_tags(source.fileno())
+                    except OSError as exc:
+                        result["warnings"].append(finder_tags.transfer_warning(exc))
+                if reconstruct and (opened.format != "JPEG" or opened.mode not in ("RGB", "L")
+                                    or opened.getexif().get(274, 1) != 1 or "icc_profile" in opened.info
+                                    or (options.max_edge and max(opened.size) > options.max_edge)):
+                    raise ImageInputError("jpeg_reconstruction_unavailable",
+                        tr("Die JPEG-Rekonstruktion benötigt ein JPEG ohne Drehung, Farbprofil oder "
+                        "Verkleinerung. Für vorbereitete Pixel bitte „Verlustfrei“ wählen."))
+                # Core Image liefert auch für abgeschnittene Dateien Teilbilder.
+                # Pillow prüft daher die gesamte Quelle.
+                opened.load()
+                if reconstruct:
+                    size = opened.size
+                    opened.close()
+                elif native_color:
+                    img = _avif_color_image(opened, source_data, options, result["warnings"])
+                elif (codec.name == "avif10" and opened.mode in ("I;16", "I;16L", "I;16B", "I;16N")
+                        and "icc_profile" not in opened.info and "transparency" not in opened.info):
+                    # Die übliche RGB-Normalisierung würde den Grauverlauf auf 8 Bit reduzieren.
+                    img = ImageOps.exif_transpose(opened)
+                    if img.mode != "I;16":
+                        # Pillow beschneidet bei direktem Wechsel der Byte-Reihenfolge auf 255.
+                        img = img.convert("I").convert("I;16")
+                    img.info = {}
+                else:
+                    img = normalize_image(opened, notices=result["warnings"], options=options)
 
-        result["source_width"], result["source_height"] = img.size
-        if options.max_edge and max(img.size) > options.max_edge:
-            _resize_to_edge(img, options.max_edge)
-            result["resized"] = True
-        result["output_width"], result["output_height"] = img.size
-        result["alpha_preserved"] = options.preserve_alpha and "A" in img.getbands()
-
-        max_edge = max(img.size)
-        result["max_edge"] = max_edge
-
-        save_kwargs = _save_kwargs(codec, preset_name, max_edge, fixed_quality)
+        del image_source
+        if not reconstruct:
+            source_data = None
+        if img is not None:
+            size = img.size
+        result["source_width"], result["source_height"] = size
+        if img is not None:
+            if options.max_edge and max(size) > options.max_edge:
+                img = _resize_to_edge(img, options.max_edge)
+                size = img.size
+                result["resized"] = True
+            result["alpha_preserved"] = (img.alpha if isinstance(img, Color16)
+                                         else options.preserve_alpha and "A" in img.getbands())
+        result["output_width"], result["output_height"] = size
+        result["max_edge"] = max(size)
+        save_kwargs = _save_kwargs(codec, preset_name, max(size), fixed_quality)
         result["quality"] = save_kwargs.get("quality")
 
         base_path = target_base_path(src, codec, name_suffix, output_directory)
@@ -978,23 +1078,20 @@ def _process_one(
             if reconstruct:
                 from app.jpeg_reconstruction import clean_jpeg
                 from app.jxl_encoder import transcode
-                encoded = transcode(clean_jpeg(jpeg_data))
+                encoded = transcode(clean_jpeg(source_data))
                 result["encoding_attempts"] = 1
                 if options.target_bytes:
                     result.update(smallest_attempt_bytes=len(encoded), size_limit_met=len(encoded) <= options.target_bytes)
                     if not result["size_limit_met"]:
-                        raise ImageInputError("target_size_unreachable",
-                            "Die rekonstruierbare JPEG-Kodierung überschreitet die Zielgröße.")
+                        raise _unreachable_size(result, options.target_bytes, len(encoded))
                 temp_path.write_bytes(encoded)
             else:
                 encode_with_limit(img, temp_path, codec, preset_name, fixed_quality, options, result, on_event)
-            if options.preserve_finder_tags:
-                from app.finder_tags import copy_tags
+            if tags is not None:
                 try:
-                    copy_tags(src, temp_path)
+                    finder_tags.write_tags(temp_path, tags)
                 except OSError as exc:
-                    result["warnings"].append({"code": "finder_tags_failed",
-                        "message": f"Finder-Tags konnten nicht übertragen werden: {exc}"})
+                    result["warnings"].append(finder_tags.transfer_warning(exc))
             output_bytes = temp_path.stat().st_size
             # mkstemp legt 0600 an; normale Bildausgaben sollen wie bisher für
             # andere lokale Programme lesbar sein — aber nur so weit, wie die
@@ -1029,7 +1126,7 @@ def _process_one(
             except OSError as exc:
                 result["warnings"].append({
                     "code": "temporary_cleanup_failed",
-                    "message": f"Zwischendatei konnte nicht entfernt werden: {exc}",
+                    "message": tr("Zwischendatei konnte nicht entfernt werden: {0}", exc),
                 })
                 if result["target"] is not None:
                     result["status"] = "warning"
@@ -1073,25 +1170,25 @@ def quality_label(codec_name: str, preset_name: str, quality: int | None) -> str
     if quality is not None:
         return f"q{quality}"
     if codec_name == "jxl":
-        return {"hoch": "d 1,0", "verlustfrei": "d 0", "jpeg": "JPEG rekonstruierbar"}[preset_name]
+        return {"hoch": tr("d 1,0"), "verlustfrei": "d 0", "jpeg": tr("JPEG rekonstruierbar")}[preset_name]
     codec = CODECS.get(codec_name)
     if codec is not None:
         for preset in codec.presets:
             if preset.name == preset_name:
                 colors = (preset.extra or {}).get("palette_colors")
                 if colors:
-                    return f"{colors} Farben"
+                    return tr("{0} Farben", colors)
                 break
-    return "verlustfrei kodiert"
+    return tr("verlustfrei kodiert")
 
 
 def format_line(r: dict) -> str:
     """Eine lesbare Detailzeile pro Bild für die Kommandozeile."""
     name = Path(r["source"]).name
     if r.get("status") == "skipped":
-        return f"  – {name}: {r.get('skip_reason', 'Übersprungen')}"
+        return f"  – {name}: {r.get('skip_reason', tr('Übersprungen'))}"
     if r.get("status") == "cancelled":
-        return f"  – {name}: Abgebrochen, keine Ausgabe erzeugt"
+        return tr("  – {0}: Abgebrochen, keine Ausgabe erzeugt", name)
     if r["error"]:
         return f"  ✗ {name}: {r['error']}"
     saved = r["src_bytes"] - r["out_bytes"]
@@ -1105,16 +1202,16 @@ def format_line(r: dict) -> str:
         dimensions = f"{r['source_width']}×{r['source_height']}→{dimensions}"
     line = (
         f"  ✓ {name} -> {Path(r['target']).name} "
-        f"[{r['codec']}:{r['preset']} {dimensions} {quality_part}] "
+        f"[{r['codec']}:{preset_cli_name(r['preset'])} {dimensions} {quality_part}] "
         f"{human_size(r['src_bytes'])} -> {human_size(r['out_bytes'])} "
         f"({arrow}{abs(pct):.0f}%)"
     )
     if r.get("target_bytes"):
-        line += f" · Limit {r['target_bytes']} B eingehalten"
+        line += tr(" · Limit {0} B eingehalten", r['target_bytes'])
     for notice in r.get("warnings", []):
         line += f"\n    ⚠ {notice['message']}"
     if r.get("alpha_preserved"):
-        line += " · Transparenz erhalten"
+        line += tr(" · Transparenz erhalten")
     return line
 
 
@@ -1124,29 +1221,26 @@ def summary_line(results: list[dict]) -> str:
     fail = [r for r in results if r["error"]]
     cancelled = sum(r.get("status") == "cancelled" for r in results)
     skipped = sum(r.get("status") == "skipped" for r in results)
-    if not ok:
-        return (f"0 Bilder konvertiert, {len(fail)} Fehler"
-                + (f" · {cancelled} abgebrochen" if cancelled else "")
-                + (f" · {skipped} übersprungen" if skipped else ""))
-    src_total = sum(r["src_bytes"] for r in ok)
-    out_total = sum(r["out_bytes"] for r in ok)
-    saved = src_total - out_total
-    pct = (saved / src_total * 100) if src_total else 0
-    arrow = "−" if saved >= 0 else "+"
-    msg = (
-        f"{len(ok)} Bild{'er' if len(ok) != 1 else ''} · "
-        f"{human_size(src_total)} -> {human_size(out_total)} "
-        f"({arrow}{abs(pct):.0f}%)"
-    )
-    if fail:
-        msg += f" · {len(fail)} Fehler"
+    if ok:
+        src_total = sum(r["src_bytes"] for r in ok)
+        out_total = sum(r["out_bytes"] for r in ok)
+        saved = src_total - out_total
+        pct = (saved / src_total * 100) if src_total else 0
+        arrow = "−" if saved >= 0 else "+"
+        count = tr("{0} Bild", 1) if len(ok) == 1 else tr("{0} Bilder", len(ok))
+        msg = f"{count} · {human_size(src_total)} -> {human_size(out_total)} ({arrow}{abs(pct):.0f}%)"
+    else:
+        msg = tr("0 Bilder konvertiert")
+    if fail or not ok:
+        msg += " · " if ok else ", "
+        msg += tr("1 Fehler") if len(fail) == 1 else tr("{0} Fehler", len(fail))
     if cancelled:
-        msg += f" · {cancelled} abgebrochen"
+        msg += tr(" · {0} abgebrochen", cancelled)
     if skipped:
-        msg += f" · {skipped} übersprungen"
+        msg += tr(" · {0} übersprungen", skipped)
     warning_count = sum(len(r.get("warnings", [])) for r in results)
     if warning_count:
-        msg += f" · {warning_count} Warnung{'en' if warning_count != 1 else ''}"
+        msg += " · " + (tr("1 Warnung") if warning_count == 1 else tr("{0} Warnungen", warning_count))
     return msg
 
 
@@ -1260,87 +1354,87 @@ def save_settings(settings: dict) -> None:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="jpegdrop",
-        description="Erzeugt neben jedem Bild ein platzsparendes, metadatenfreies JPG/PNG/AVIF/HEIC/JXL/WebP.",
+        description=tr("Erzeugt neben jedem Bild ein platzsparendes, metadatenfreies JPG/PNG/AVIF/HEIC/JXL/WebP."),
     )
     parser.add_argument("--version", action="version", version=f"jpegdrop {__version__}")
-    parser.add_argument("paths", nargs="*", help="Bilddateien (HEIC/PNG/JPG/TIFF/WEBP/AVIF ...)")
-    parser.add_argument("--input-plan", type=Path, help="JSON-Eingabeplan mit absoluten source/output_directory-Pfaden; ersetzt Positionsargumente.")
-    parser.add_argument("--profile", metavar="NAME", help="Benanntes Profil als Basis; explizite Bild-/Ablageflags haben Vorrang.")
-    parser.add_argument("--list-profiles", action="store_true", help="Profilnamen auflisten (mit --json einschließlich Optionen).")
+    parser.add_argument("paths", nargs="*", help=tr("Bilddateien (HEIC/PNG/JPG/TIFF/WEBP/AVIF ...)"))
+    parser.add_argument("--input-plan", type=Path, help=tr("JSON-Eingabeplan mit absoluten source/output_directory-Pfaden; ersetzt Positionsargumente."))
+    parser.add_argument("--profile", metavar="NAME", help=tr("Benanntes Profil als Basis; explizite Bild-/Ablageflags haben Vorrang."))
+    parser.add_argument("--list-profiles", action="store_true", help=tr("Profilnamen auflisten (mit --json einschließlich Optionen)."))
     finder = parser.add_mutually_exclusive_group()
-    finder.add_argument("--install-finder-action", action="store_true", help="Finder-Schnellaktion für die notarisiert installierte App einrichten.")
-    finder.add_argument("--remove-finder-action", action="store_true", help="Unveränderte eigene Finder-Schnellaktion entfernen.")
+    finder.add_argument("--install-finder-action", action="store_true", help=tr("Finder-Schnellaktion für die notarisiert installierte App einrichten."))
+    finder.add_argument("--remove-finder-action", action="store_true", help=tr("Unveränderte eigene Finder-Schnellaktion entfernen."))
     recursion = parser.add_mutually_exclusive_group()
     recursion.add_argument("--recursive", dest="recursive", action="store_true", default=None,
-                           help="Unterordner in Ordner-Eingaben einbeziehen.")
+                           help=tr("Unterordner in Ordner-Eingaben einbeziehen."))
     recursion.add_argument("--no-recursive", dest="recursive", action="store_false")
     target = parser.add_mutually_exclusive_group()
-    target.add_argument("--output-dir", type=Path, help="Zielordner; bei Ordner-Eingaben Quellstruktur unter dem Wurzelnamen erhalten.")
-    target.add_argument("--output-subdir", help="Ausgabe-Unterordner unter der jeweiligen Quelle.")
-    target.add_argument("--beside", action="store_true", help="Neben der Quelle ablegen, auch bei anders gespeicherter Zielablage.")
-    parser.add_argument("--max-edge", type=int, metavar="PIXEL", help="Längere Kante begrenzen, niemals vergrößern; 0 = Originalgröße.")
+    target.add_argument("--output-dir", type=Path, help=tr("Zielordner; bei Ordner-Eingaben Quellstruktur unter dem Wurzelnamen erhalten."))
+    target.add_argument("--output-subdir", help=tr("Ausgabe-Unterordner unter der jeweiligen Quelle."))
+    target.add_argument("--beside", action="store_true", help=tr("Neben der Quelle ablegen, auch bei anders gespeicherter Zielablage."))
+    parser.add_argument("--max-edge", type=int, metavar=tr("PIXEL"), help=tr("Längere Kante begrenzen, niemals vergrößern; 0 = Originalgröße."))
     parser.add_argument("--preserve-finder-tags", action=argparse.BooleanOptionalAction,
-                        help="Finder-Tags auf die Ausgabedatei übertragen.")
+                        help=tr("Finder-Tags auf die Ausgabedatei übertragen."))
     alpha = parser.add_mutually_exclusive_group()
     alpha.add_argument("--preserve-alpha", dest="preserve_alpha", action="store_true", default=None,
-                       help="Transparenz für PNG, AVIF, HEIC, JPEG XL oder WebP erhalten.")
+                       help=tr("Transparenz für PNG, AVIF, HEIC, JPEG XL oder WebP erhalten."))
     alpha.add_argument("--flatten-alpha", dest="preserve_alpha", action="store_false",
-                       help="Transparenz auf die Hintergrundfarbe legen.")
-    parser.add_argument("--background", metavar="#RRGGBB", help="Opake sRGB-Hintergrundfarbe beim Entfernen von Transparenz.")
-    parser.add_argument("--target-size", help="Dateigrößengrenze, z.B. 500KB oder 1MiB; KB/MB dezimal, KiB/MiB binär, 0 = aus.")
+                       help=tr("Transparenz auf die Hintergrundfarbe legen."))
+    parser.add_argument("--background", metavar="#RRGGBB", help=tr("Opake sRGB-Hintergrundfarbe beim Entfernen von Transparenz."))
+    parser.add_argument("--target-size", help=tr("Dateigrößengrenze, z.B. 500KB oder 1MiB; KB/MB dezimal, KiB/MiB binär, 0 = aus."))
     shrink = parser.add_mutually_exclusive_group()
     shrink.add_argument("--target-resize", dest="allow_target_resize", action="store_true", default=None,
-                        help="Für das Größenlimit zusätzlich bis zur Mindestkante verkleinern.")
+                        help=tr("Für das Größenlimit zusätzlich bis zur Mindestkante verkleinern."))
     shrink.add_argument("--no-target-resize", dest="allow_target_resize", action="store_false")
-    parser.add_argument("--target-min-edge", type=int, help="Mindestkante der optionalen zusätzlichen Verkleinerung.")
+    parser.add_argument("--target-min-edge", type=int, help=tr("Mindestkante der optionalen zusätzlichen Verkleinerung."))
     parser.add_argument(
         "-c",
         "--codec",
         choices=sorted(CODECS.keys()),
-        help="Ziel-Codec (Default: aus Settings, sonst 'jpeg').",
+        help=tr("Ziel-Codec (Default: aus Settings, sonst 'jpeg')."),
     )
     parser.add_argument(
         "-p",
         "--preset",
-        help="Preset-Name innerhalb des Codecs (Default: aus Settings, sonst 'hoch'). "
-             "Mit --list-presets ansehen.",
+        help=tr("Preset-Name innerhalb des Codecs (Default: aus Settings, sonst 'hoch'). "
+             "Mit --list-presets ansehen."),
     )
     parser.add_argument(
         "-q",
         "--quality",
         type=int,
         metavar="0-100",
-        help="(Legacy) Feste JPEG-Qualität. Wenn gesetzt, wird Codec auf 'jpeg' und "
-             "Preset auf 'auto' gezwungen. Besser: --codec jpeg --preset auto.",
+        help=tr("(Legacy) Feste JPEG-Qualität. Wenn gesetzt, wird Codec auf 'jpeg' und "
+             "Preset auf 'auto' gezwungen. Besser: --codec jpeg --preset auto."),
     )
     parser.add_argument(
         "--suffix",
         default=DEFAULT_SUFFIX,
-        help=f'Namens-Suffix bei gleichem Codec (Standard: "{DEFAULT_SUFFIX}").',
+        help=tr("Namens-Suffix bei gleichem Codec (Standard: \"{0}\").", DEFAULT_SUFFIX),
     )
     parser.add_argument(
         "--brief",
         action="store_true",
-        help="Nur die Zusammenfassungszeile ausgeben (für die Dock-Notification).",
+        help=tr("Nur die Zusammenfassungszeile ausgeben (für die Dock-Notification)."),
     )
     parser.add_argument(
         "--json",
         action="store_true",
-        help="Maschinenlesbarer JSON-Output (für Skripte/Agenten).",
+        help=tr("Maschinenlesbarer JSON-Output (für Skripte/Agenten)."),
     )
     parser.add_argument(
         "--events", action="store_true",
-        help="Fortschritt als JSON-Zeilen einschließlich Veröffentlichung und Ergebnis.",
+        help=tr("Fortschritt als JSON-Zeilen einschließlich Veröffentlichung und Ergebnis."),
     )
     parser.add_argument(
         "--list-presets",
         action="store_true",
-        help="Alle Codecs und ihre Presets auflisten, dann beenden.",
+        help=tr("Alle Codecs und ihre Presets auflisten, dann beenden."),
     )
     parser.add_argument(
         "--print-settings-path",
         action="store_true",
-        help="Pfad zur Settings-Datei ausgeben, dann beenden.",
+        help=tr("Pfad zur Settings-Datei ausgeben, dann beenden."),
     )
     return parser
 
@@ -1354,7 +1448,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     if args.events and (args.json or args.brief):
-        parser.error("--events ist nicht mit --json oder --brief kombinierbar.")
+        parser.error(tr("--events ist nicht mit --json oder --brief kombinierbar."))
 
     if args.list_presets:
         print(list_presets_text())
@@ -1366,7 +1460,7 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.install_finder_action or args.remove_finder_action:
         if args.paths or args.input_plan or args.profile or args.list_profiles:
-            parser.error("Finder-Einrichtung ist nicht mit Konvertierung oder Profilwahl kombinierbar.")
+            parser.error(tr("Finder-Einrichtung ist nicht mit Konvertierung oder Profilwahl kombinierbar."))
         from app.finder_action import FinderAction
         try:
             action = FinderAction()
@@ -1385,11 +1479,11 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps([{"id": profile.id, "name": profile.name, "options": profile.settings()}
                               for profile in profiles], ensure_ascii=False, indent=2))
         else:
-            print("\n".join(profile.name for profile in profiles))
+            print("\n".join(profile.display_name for profile in profiles))
         return 0
 
     if not args.paths and not args.input_plan:
-        parser.error("Keine Bilddateien angegeben. Tipp: --list-presets zeigt die Optionen.")
+        parser.error(tr("Keine Bilddateien angegeben. Tipp: --list-presets zeigt die Optionen."))
 
     # Settings laden, Defaults drüberlegen
     settings = load_settings()
@@ -1406,11 +1500,11 @@ def main(argv: list[str] | None = None) -> int:
         # -q erzwingt JPEG mit fester Qualität — ein --codec avif oder
         # --preset daneben würde sonst kommentarlos untergehen.
         if args.codec not in (None, "jpeg"):
-            parser.error("--quality erzwingt JPEG — nicht mit --codec kombinierbar.")
+            parser.error(tr("--quality erzwingt JPEG — nicht mit --codec kombinierbar."))
         if args.preset is not None:
-            parser.error("--quality und --preset schließen sich aus (feste Qualität ODER Preset).")
+            parser.error(tr("--quality und --preset schließen sich aus (feste Qualität ODER Preset)."))
         if not (0 <= args.quality <= 100):
-            parser.error("--quality muss zwischen 0 und 100 liegen.")
+            parser.error(tr("--quality muss zwischen 0 und 100 liegen."))
         codec = get_codec("jpeg")
         # Legacy-Pfad: feste Qualität über process_one_with_fixed_quality,
         # nicht über die normale Preset-Logik.
@@ -1432,10 +1526,10 @@ def main(argv: list[str] | None = None) -> int:
                 else codec.default_preset
             )
         # Preset-Existenz prüfen (gibt auch saubere Fehlermeldung)
-        get_preset(codec, preset_name)
+        preset_name = get_preset(codec, preset_name).name
 
     if args.preserve_alpha and codec.name == "jpeg":
-        parser.error("JPEG kann keine Transparenz erhalten. PNG, AVIF, HEIC, JPEG XL oder WebP wählen.")
+        parser.error(tr("JPEG kann keine Transparenz erhalten. PNG, AVIF, HEIC, JPEG XL oder WebP wählen."))
     try:
         options = ImageOptions(
             preserve_finder_tags=(settings["preserve_finder_tags"] if args.preserve_finder_tags is None
@@ -1456,21 +1550,21 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.input_plan:
             if args.paths or args.recursive is not None or args.output_dir or args.output_subdir is not None or args.beside:
-                parser.error("--input-plan ersetzt Dateiliste, Rekursion und Zielablage.")
+                parser.error(tr("--input-plan ersetzt Dateiliste, Rekursion und Zielablage."))
             if args.input_plan.stat().st_size > 32 * 1024 * 1024:
-                parser.error("Der Eingabeplan überschreitet 32 MiB.")
+                parser.error(tr("Der Eingabeplan überschreitet 32 MiB."))
             data = json.loads(args.input_plan.read_text(encoding="utf-8"))
             if not isinstance(data, list) or not data or len(data) > MAX_IMAGES:
-                parser.error(f"Der Eingabeplan benötigt 1 bis {MAX_IMAGES} Dateien.")
+                parser.error(tr("Der Eingabeplan benötigt 1 bis {0} Dateien.", MAX_IMAGES))
             entries = []
             for row in data:
                 if (not isinstance(row, dict) or set(row) != {"source", "output_directory"}
                         or not isinstance(row["source"], str) or "\0" in row["source"]
                         or not Path(row["source"]).is_absolute()):
-                    parser.error("Ungültige Quelldatei im Eingabeplan.")
+                    parser.error(tr("Ungültige Quelldatei im Eingabeplan."))
                 output = row["output_directory"]
                 if output is not None and (not isinstance(output, str) or "\0" in output or not Path(output).is_absolute()):
-                    parser.error("Ungültiger Zielordner im Eingabeplan.")
+                    parser.error(tr("Ungültiger Zielordner im Eingabeplan."))
                 entries.append(InputEntry(row["source"], output))
         else:
             mode = ("directory" if args.output_dir is not None else "subfolder" if args.output_subdir is not None
@@ -1506,8 +1600,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     if suffix_is_used and suffix_bytes + extension_bytes + min_collision_bytes >= NAME_MAX:
         parser.error(
-            f"--suffix ist zu lang: Suffix, Endung und Kollisionszähler müssen zusammen unter "
-            f"{NAME_MAX} Bytes bleiben."
+            tr("--suffix ist zu lang: Suffix, Endung und Kollisionszähler müssen zusammen unter {0} Bytes bleiben.", NAME_MAX)
         )
 
     # Verarbeitung. SIGTERM (unter anderem vom Installer) wird in SystemExit

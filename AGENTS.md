@@ -21,6 +21,9 @@ must never be modified or overwritten, and output names must handle collisions.
 
 - Apply EXIF orientation and bake supported color profiles into sRGB before
   stripping metadata. Invalid profiles and multiple frames produce clear errors.
+- Core Image can return a partial image from a truncated PNG, JPEG or TIFF. Fully
+  decode the source with Pillow before passing its original bytes to the high-precision
+  Core Image path.
 - Apply optional proportional resizing without upscaling after orientation and color/alpha preparation.
 - Snapshot every image option per job and pass it explicitly to the conversion CLI.
 - Publish size-limited outputs only when their actual encoded bytes fit. Keep lossless presets and use a common pixel basis for all candidates.
@@ -36,7 +39,9 @@ must never be modified or overwritten, and output names must handle collisions.
 
 ## Development
 
-Use English identifiers. Comments and existing interface text are German.
+Use English identifiers and German comments. Pass German user-facing strings
+through `tr` and maintain their English translations in `app/english.py`.
+Keep saved identifiers independent of localized labels.
 Keep English and German READMEs synchronized. Preserve upstream license notices.
 `.venv`, `.cache`, bundles and `dist` are local artifacts and must not be committed.
 

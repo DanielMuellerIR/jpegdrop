@@ -14,6 +14,11 @@ import tarfile
 from tempfile import TemporaryDirectory
 from urllib.request import Request, urlopen
 
+if __package__:
+    from .build_bundle import bundle_contents, place_file
+else:
+    from build_bundle import bundle_contents, place_file
+
 
 ROOT = Path(__file__).resolve().parents[1]
 BRIDGE = ROOT / "tools/avif_bridge"
@@ -85,7 +90,7 @@ def verify(library: Path) -> None:
 
 def build() -> None:
     stamp = CACHE / "build.sha256"
-    source_files = [Path(__file__), BRIDGE / "CMakeLists.txt", BRIDGE / "encoder.c"]
+    source_files = [Path(__file__), BRIDGE / "CMakeLists.txt", BRIDGE / "encoder.c", BRIDGE / "color.m"]
     fingerprint = hashlib.sha256("".join(sha256(file) for file in source_files).encode()).hexdigest()
     if (
         stamp.is_file()
@@ -133,26 +138,14 @@ def build() -> None:
 
 
 def embed(app: Path) -> None:
-    frameworks = app / "Contents/Frameworks"
-    licenses = app / "Contents/Resources/Licenses"
+    contents = bundle_contents(app)
+    frameworks = contents / "Frameworks"
+    licenses = contents / "Resources/Licenses"
     frameworks.mkdir(parents=True, exist_ok=True)
     licenses.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(CACHE / LIBRARY, frameworks / LIBRARY)
+    place_file(CACHE / LIBRARY, frameworks / LIBRARY)
     for filename in LICENSES.values():
-        shutil.copyfile(CACHE / filename, licenses / filename)
-
-
-def validate_app(app: Path) -> None:
-    contents = app.resolve() / "Contents"
-    targets = [
-        contents / "Frameworks" / LIBRARY,
-        *(contents / "Resources/Licenses" / name for name in LICENSES.values()),
-    ]
-    for target in targets:
-        if target.resolve().parts[1:2] in (("Applications",), ("System",)):
-            raise ValueError(f"Geschütztes Build-Ziel: {target}")
-    if app.suffix != ".app" or not contents.is_dir():
-        raise ValueError("--app benötigt ein vorhandenes .app-Bundle mit Contents-Verzeichnis.")
+        place_file(CACHE / filename, licenses / filename)
 
 
 def main() -> None:
@@ -163,7 +156,7 @@ def main() -> None:
         if platform.system() != "Darwin" or platform.machine() != "arm64":
             raise ValueError("Der 10-Bit-AVIF-Build benötigt einen nativen arm64-Prozess unter macOS.")
         if args.app is not None:
-            validate_app(args.app)
+            bundle_contents(args.app)
         CACHE.mkdir(parents=True, exist_ok=True)
         with (CACHE / "build.lock").open("a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)

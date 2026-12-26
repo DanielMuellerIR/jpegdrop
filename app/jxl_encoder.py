@@ -6,6 +6,8 @@ from pathlib import Path
 
 from PIL import Image
 
+from app.i18n import tr
+
 
 _SIZE = ctypes.c_size_t
 _UINT = ctypes.c_uint32
@@ -44,7 +46,7 @@ def _library() -> ctypes.CDLL:
             function.argtypes = argtypes
             function.restype = restype
     except (OSError, AttributeError) as error:
-        raise OSError("Die JPEG-XL-Bibliothek von JPEGdrop konnte nicht geladen werden.") from error
+        raise OSError(tr("Die JPEG-XL-Bibliothek von JPEGdrop konnte nicht geladen werden.")) from error
     return library
 
 
@@ -64,14 +66,14 @@ def _read_output(symbol: str, message: str, *args) -> bytes:
 def encode(image: Image.Image, distance: float) -> bytes:
     """Kodiert vorbereitete sRGB-Pixel aus einem RGB- oder RGBA-Bild."""
     if image.mode not in ("RGB", "RGBA"):
-        raise ValueError("Für JPEG XL ist ein RGB- oder RGBA-Bild erforderlich.")
+        raise ValueError(tr("Für JPEG XL ist ein RGB- oder RGBA-Bild erforderlich."))
     if distance not in (0.0, 1.0):
-        raise ValueError("JPEG XL benötigt den Abstand 0,0 oder 1,0.")
+        raise ValueError(tr("JPEG XL benötigt den Abstand 0,0 oder 1,0."))
     if not (0 < image.width <= 0xFFFFFFFF and 0 < image.height <= 0xFFFFFFFF):
-        raise ValueError("Die Bildgröße ist für JPEG XL ungültig.")
+        raise ValueError(tr("Die Bildgröße ist für JPEG XL ungültig."))
     pixels = image.tobytes()
     return _read_output(
-        "jpegdrop_jxl_encode", "Das Bild konnte nicht als JPEG XL gespeichert werden.",
+        "jpegdrop_jxl_encode", tr("Das Bild konnte nicht als JPEG XL gespeichert werden."),
         pixels, len(pixels), image.width, image.height, len(image.getbands()), distance,
     )
 
@@ -79,7 +81,7 @@ def encode(image: Image.Image, distance: float) -> bytes:
 def transcode(jpeg: bytes) -> bytes:
     """Übernimmt einen bereits bereinigten JPEG-Datenstrom mit Rekonstruktionsdaten."""
     return _read_output(
-        "jpegdrop_jxl_transcode", "Dieses JPEG konnte nicht ohne Neukodierung in JPEG XL gespeichert werden.",
+        "jpegdrop_jxl_transcode", tr("Dieses JPEG konnte nicht ohne Neukodierung in JPEG XL gespeichert werden."),
         jpeg, len(jpeg),
     )
 
@@ -88,7 +90,7 @@ def decode(data: bytes) -> Image.Image:
     """Dekodiert von JPEGdrop erzeugte JPEG-XL-Bilder für die Vorschau."""
     width, height, channels = _UINT(), _UINT(), _UINT()
     pixels = _read_output(
-        "jpegdrop_jxl_decode", "Das JPEG-XL-Bild konnte nicht dekodiert werden.",
+        "jpegdrop_jxl_decode", tr("Das JPEG-XL-Bild konnte nicht dekodiert werden."),
         data, len(data), ctypes.byref(width), ctypes.byref(height), ctypes.byref(channels),
     )
     mode = "RGBA" if channels.value == 4 else "RGB"
@@ -98,6 +100,6 @@ def decode(data: bytes) -> Image.Image:
 def reconstruct(data: bytes) -> bytes:
     """Liest das eingebettete JPEG anhand der Rekonstruktionsdaten bytegenau aus."""
     return _read_output(
-        "jpegdrop_jxl_reconstruct", "Aus diesem JPEG-XL-Bild konnte kein JPEG rekonstruiert werden.",
+        "jpegdrop_jxl_reconstruct", tr("Aus diesem JPEG-XL-Bild konnte kein JPEG rekonstruiert werden."),
         data, len(data),
     )

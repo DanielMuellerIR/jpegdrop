@@ -107,3 +107,33 @@ def test_shell_preserves_special_paths_and_never_evaluates_them(tmp_path):
     subprocess.run(['/bin/bash', '-c', script, 'workflow', *arguments], check=True, timeout=5)
     assert json.loads(capture.read_text()) == ['-g', '-a', '/Applications/JPEGdrop.app', '--', *arguments]
     assert not (tmp_path / 'injected').exists()
+
+
+def test_localized_service_titles_and_receipt_protection(action):
+    action.install()
+    contents = action.path / "Contents"
+    info = plistlib.loads((contents / "Info.plist").read_bytes())
+    title = info["NSServices"][0]["NSMenuItem"]["default"]
+    assert title == "Convert with JPEGdrop"
+    for language, expected in (("en", title), ("de", "Mit JPEGdrop konvertieren")):
+        strings = contents / "Resources" / f"{language}.lproj" / "ServicesMenu.strings"
+        assert plistlib.loads(strings.read_bytes())[title] == expected
+    strings.write_bytes(b"edited")
+    with pytest.raises(ValueError):
+        action.remove()
+    assert strings.read_bytes() == b"edited"
+
+
+def test_original_workflow_can_still_be_removed(action):
+    import hashlib
+    contents = action.path / "Contents"
+    contents.mkdir(parents=True)
+    files = {"Contents/Info.plist": b"old info", "Contents/document.wflow": b"old workflow"}
+    for path, data in files.items():
+        (action.path / path).write_bytes(data)
+    receipt = {"schema": 1, "owner": "de.dm0.jpegdrop",
+               "files": {name: hashlib.sha256(data).hexdigest() for name, data in files.items()}}
+    (contents / "jpegdrop-receipt.json").write_text(json.dumps(receipt))
+    assert "erneut einrichten" in action.install()
+    action.remove()
+    assert not action.path.exists()

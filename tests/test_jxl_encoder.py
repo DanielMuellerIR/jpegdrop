@@ -65,3 +65,34 @@ def test_incomplete_stream_and_missing_reconstruction_are_errors(native_jxl):
         native_jxl.decode(encoded[:3])
     with pytest.raises(native_jxl.JXLError, match="rekonstruiert"):
         native_jxl.reconstruct(encoded)
+
+
+def test_bundle_build_publishes_verified_codec_to_development_cache(tmp_path, monkeypatch):
+    from tools import build_jxl
+
+    app = tmp_path / "JPEGdrop.app"
+    contents = app / "Contents"
+    contents.mkdir(parents=True)
+    cache = tmp_path / "cache"
+
+    def prepare(workspace):
+        for name in ("LICENSE", "PATENTS", "AUTHORS"):
+            (workspace / name).write_text(name)
+        return workspace
+
+    def build(cmake, workspace, source):
+        library = workspace / build_jxl.LIBRARY
+        library.write_bytes(b"verified codec")
+        return library
+
+    monkeypatch.setattr("sys.argv", ["build_jxl.py", "--app", str(app)])
+    monkeypatch.setattr(build_jxl, "CACHE", cache)
+    monkeypatch.setattr(build_jxl, "bundle_contents", lambda _: contents)
+    monkeypatch.setattr(build_jxl.shutil, "which", lambda _: "/usr/bin/cmake")
+    monkeypatch.setattr(build_jxl, "prepare_sources", prepare)
+    monkeypatch.setattr(build_jxl, "build_codec", build)
+    build_jxl.main()
+
+    assert (cache / build_jxl.LIBRARY).read_bytes() == b"verified codec"
+    assert (contents / "Frameworks" / build_jxl.LIBRARY).read_bytes() == b"verified codec"
+    assert not list(cache.glob("bundle-*"))

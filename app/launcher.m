@@ -10,20 +10,33 @@ static void requirePythonStatus(PyStatus status) {
 
 int main(int argc, char **argv) {
     @autoreleasepool {
+        // Nur die erste Sprache entscheidet. Sonst wählt AppKit bei (fr, de, en)
+        // Deutsch. Die Argument-Domain gilt nur für diesen Prozess.
+        NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+        NSString *first = [defaults stringArrayForKey:@"AppleLanguages"].firstObject;
+        BOOL german = [[[NSLocale localeWithLocaleIdentifier:first ?: @"en"] languageCode] isEqualToString:@"de"];
+        NSString *language = german ? @"de" : @"en";
+        NSMutableDictionary *arguments = [[defaults volatileDomainForName:NSArgumentDomain] mutableCopy];
+        arguments[@"AppleLanguages"] = @[language];
+        [defaults setVolatileDomain:arguments forName:NSArgumentDomain];
+
         NSBundle *bundle = NSBundle.mainBundle;
         NSString *resources = bundle.resourcePath;
         if (![bundle.bundleIdentifier isEqualToString:@"de.dm0.jpegdrop"] || resources == nil) {
-            fprintf(stderr, "JPEGdrop: App-Bundle konnte nicht erkannt werden.\n");
+            fprintf(stderr, german ? "JPEGdrop: App-Bundle konnte nicht erkannt werden.\n"
+                                   : "JPEGdrop: Could not identify the app bundle.\n");
             return 1;
         }
         NSString *pythonHome = [resources stringByAppendingPathComponent:@"python"];
         NSString *python = [pythonHome stringByAppendingPathComponent:@"bin/python3"];
         NSString *script = [resources stringByAppendingPathComponent:@"app/menu_app.py"];
         NSString *core = [resources stringByAppendingPathComponent:@"jpegdrop.py"];
-        if (setenv("JPEGDROP_VENV_PY", python.fileSystemRepresentation, 1) != 0 ||
+        if (setenv("JPEGDROP_LANGUAGE", language.UTF8String, 1) != 0 ||
+            setenv("JPEGDROP_VENV_PY", python.fileSystemRepresentation, 1) != 0 ||
             setenv("JPEGDROP_SCRIPT", core.fileSystemRepresentation, 1) != 0 ||
             setenv("PYTHONDONTWRITEBYTECODE", "1", 1) != 0) {
-            fprintf(stderr, "JPEGdrop: Laufzeitumgebung konnte nicht gesetzt werden.\n");
+            fprintf(stderr, german ? "JPEGdrop: Laufzeitumgebung konnte nicht gesetzt werden.\n"
+                                   : "JPEGdrop: Could not set up the runtime environment.\n");
             return 1;
         }
         PyConfig config;

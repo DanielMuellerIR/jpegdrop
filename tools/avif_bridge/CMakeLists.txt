@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(JPEGdropAVIF LANGUAGES C)
+project(JPEGdropAVIF LANGUAGES C OBJC)
 
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
@@ -28,13 +28,17 @@ set(AVIF_ZLIBPNG OFF CACHE STRING "" FORCE)
 set(AVIF_JPEG OFF CACHE STRING "" FORCE)
 add_subdirectory("${AVIF_SOURCE}" avif EXCLUDE_FROM_ALL)
 
-add_library(jpegdrop_avif SHARED encoder.c)
-target_link_libraries(jpegdrop_avif PRIVATE avif)
+add_library(jpegdrop_avif SHARED encoder.c color.m)
+set_source_files_properties(color.m PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+target_link_libraries(jpegdrop_avif PRIVATE avif "-framework Foundation" "-framework CoreImage"
+    "-framework CoreGraphics" "-framework Accelerate")
 target_compile_options(jpegdrop_avif PRIVATE -Wall -Wextra -Werror)
 target_link_options(jpegdrop_avif PRIVATE
     LINKER:-dead_strip
     LINKER:-exported_symbol,_jpegdrop_avif_abi_version
     LINKER:-exported_symbol,_jpegdrop_avif_encode
+    LINKER:-exported_symbol,_jpegdrop_avif_color
+    LINKER:-exported_symbol,_jpegdrop_avif_scale
     LINKER:-exported_symbol,_jpegdrop_avif_free
 )
 set_target_properties(jpegdrop_avif PROPERTIES

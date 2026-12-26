@@ -17,6 +17,11 @@ import tempfile
 from typing import NamedTuple
 from urllib.request import urlopen
 
+if __package__:
+    from .build_bundle import bundle_contents, place_file
+else:
+    from build_bundle import bundle_contents, place_file
+
 
 REPO = Path(__file__).resolve().parents[1]
 CACHE = REPO / ".cache/jxl"
@@ -93,17 +98,18 @@ def verified_archive(source: Source, downloads: Path) -> Path:
     return archive
 
 
-def prepare_sources() -> Path:
+def prepare_sources(workspace: Path | None = None) -> Path:
     downloads = CACHE / "downloads"
     downloads.mkdir(exist_ok=True)
     sources = (LIBJXL, *DEPENDENCIES)
     archives = {source: verified_archive(source, downloads) for source in sources}
     key = hashlib.sha256("".join(source.sha256 for source in sources).encode("ascii"))
-    destination = CACHE / f"{LIBJXL.directory}-{key.hexdigest()[:16]}"
+    root = CACHE if workspace is None else workspace
+    destination = root / f"{LIBJXL.directory}-{key.hexdigest()[:16]}"
     if destination.exists():
         return destination
 
-    with tempfile.TemporaryDirectory(prefix="sources-", dir=CACHE) as temporary:
+    with tempfile.TemporaryDirectory(prefix="sources-", dir=root) as temporary:
         root = Path(temporary)
         for source in sources:
             with tarfile.open(archives[source]) as archive:
@@ -123,7 +129,7 @@ def output(*args: str | Path) -> str:
 
 
 def configure(cmake: str, source: Path, build: Path) -> None:
-    project = CACHE / "project"
+    project = build.parent / "project"
     project.mkdir(exist_ok=True)
     cmakelists = project / "CMakeLists.txt"
     if not cmakelists.exists() or cmakelists.read_text() != CMAKE_PROJECT:
@@ -173,27 +179,6 @@ def verify(library: Path) -> None:
     ctypes.CDLL(str(library))
 
 
-def bundle_contents(app: Path) -> Path:
-    app = app.resolve()
-    contents = app / "Contents"
-    if app.suffix != ".app" or not contents.is_dir():
-        raise ValueError("--app benötigt ein vorhandenes .app-Bundle mit Contents-Verzeichnis.")
-    if any(app.is_relative_to(Path(root)) for root in ("/Applications", "/System")):
-        raise ValueError(f"Geschütztes Build-Ziel: {app}")
-    for path in (contents / "Frameworks", contents / "Resources/Licenses"):
-        if not path.resolve().is_relative_to(app):
-            raise ValueError(f"Build-Ziel liegt außerhalb des Bundles: {path}")
-    return contents
-
-
-def place_file(source: Path, destination: Path) -> None:
-    # Erst nach vollständiger Kopie veröffentlichen, auch bei erneutem Aufruf.
-    with tempfile.TemporaryDirectory(prefix="stage-", dir=destination.parent) as temporary:
-        staged = Path(temporary) / destination.name
-        shutil.copyfile(source, staged)
-        staged.replace(destination)
-
-
 def embed(contents: Path, library: Path, source: Path) -> None:
     frameworks = contents / "Frameworks"
     notices = contents / "Resources/Licenses"
@@ -207,6 +192,18 @@ def embed(contents: Path, library: Path, source: Path) -> None:
         directory = source / "third_party" / dependency.name
         for notice in sorted(directory.glob("LICENSE*")):
             place_file(notice, notices / f"{dependency.name}-{notice.name}.txt")
+
+
+def build_codec(cmake: str, workspace: Path, source: Path) -> Path:
+    build = workspace / "build"
+    configure(cmake, source, build)
+    subprocess.run(["cmake", "--build", build, "--target", "jpegdrop_jxl", "--parallel",
+                    str(min(os.cpu_count() or 1, 8))], check=True)
+    library = build / LIBRARY
+    verify(library)
+    published = workspace / LIBRARY
+    place_file(library, published)
+    return published
 
 
 def main() -> None:
@@ -224,17 +221,18 @@ def main() -> None:
         CACHE.mkdir(parents=True, exist_ok=True)
         with (CACHE / "build.lock").open("a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
-            source = prepare_sources()
-            build = CACHE / "build"
-            configure(cmake, source, build)
-            subprocess.run([cmake, "--build", build, "--target", "jpegdrop_jxl", "--parallel",
-                            str(min(os.cpu_count() or 1, 8))], check=True)
-            library = build / LIBRARY
-            verify(library)
-            published = CACHE / LIBRARY
-            place_file(library, published)
-            if contents is not None:
-                embed(contents, published, source)
+            if args.app is None:
+                published = build_codec(cmake, CACHE, prepare_sources())
+            else:
+                # Mit dem Bundle wird der Codec ausgeliefert. Nur geprüfte Archive
+                # übernehmen, keinen früher entpackten Baum oder CMake-Zustand.
+                with tempfile.TemporaryDirectory(prefix="bundle-", dir=CACHE) as temporary:
+                    workspace = Path(temporary)
+                    source = prepare_sources(workspace)
+                    library = build_codec(cmake, workspace, source)
+                    embed(bundle_contents(args.app), library, source)
+                    place_file(library, CACHE / LIBRARY)
+                    published = contents / "Frameworks" / LIBRARY
         print(f"JPEG-XL-Bibliothek geprüft: {published}")
     except (OSError, ValueError, tarfile.TarError, subprocess.CalledProcessError) as error:
         parser.exit(2, f"FEHLER: {error}\n")

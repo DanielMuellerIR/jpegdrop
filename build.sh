@@ -207,7 +207,25 @@ sed -e "s|__VERSION__|$VERSION|g" \
 mkdir -p "$APP_RES/app"
 cp "$HERE/jpegdrop.py" "$APP_RES/jpegdrop.py"
 cp "$HERE/app/"*.py "$APP_RES/app/"
-cp "$HERE/assets/privacy.html" "$APP_RES/privacy.html"
+for language in de en; do
+  mkdir -p "$APP_RES/$language.lproj"
+  cp "$HERE/app/$language.lproj/InfoPlist.strings" "$APP_RES/$language.lproj/"
+done
+# Die Website bleibt zweisprachig. Für lokale Dateien kann LaunchServices
+# den URL-Anker verwerfen, daher bekommt jede Sprache eine eigene Seite.
+"$PY" - "$HERE/assets/privacy.html" "$APP_RES" <<'PYTHON'
+from pathlib import Path
+import sys
+
+source = Path(sys.argv[1]).read_text()
+header, content = source.split("<main>")
+for language in ("de", "en"):
+    start = f'<section id="{language}" lang="{language}">'
+    body, _ = content.split(start)[1].split("</section>", 1)
+    page = header.replace('lang="de"', f'lang="{language}"')
+    target = Path(sys.argv[2]) / f"{language}.lproj/privacy.html"
+    target.write_text(f"{page}<main>{body}</main></html>\n")
+PYTHON
 
 sparkle_args=(--app "$APP" --cache "$HERE/.cache/sparkle-2.10.0")
 if [ -n "${JPEGDROP_TEST_FEED_URL:-}" ]; then

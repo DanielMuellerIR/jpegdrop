@@ -8,7 +8,7 @@ Metadata-free copies are saved beside the originals. Source files stay unchanged
 Requires Apple Silicon. Declared runtime minimum: macOS 12.0; release testing
 has been performed on current macOS. See the release notes for tested versions.
 
-Updates: JPEGdrop menu → Nach Updates suchen…
+Updates: JPEGdrop menu → Check for Updates…
 Automatic checks can be disabled in Settings. Updates require confirmation
 and wait for active conversion jobs. Privacy details are available from the app menu.
 

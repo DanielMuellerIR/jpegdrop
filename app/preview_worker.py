@@ -1,11 +1,13 @@
 """Isolierter Vorschauprozess; ausschließlich die gemeinsame Encoderpipeline."""
 from pathlib import Path
 import json
-import shutil
+import os
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import jpegdrop
+from app import finder_tags
+from app.i18n import tr
 from PIL import Image
 
 MAX_SOURCE_BYTES = 256 * 1024 * 1024
@@ -14,28 +16,55 @@ MAX_SOURCE_PIXELS = 64_000_000
 
 def source_signature(path: Path) -> tuple[int, ...]:
     if path.is_symlink():
-        raise ValueError("Symbolische Links werden wie bei regulären Aufträgen übersprungen. Bitte die Originaldatei wählen.")
+        raise ValueError(tr("Symbolische Links werden wie bei regulären Aufträgen übersprungen. Bitte die Originaldatei wählen."))
     info = path.stat()
     if not path.is_file():
-        raise ValueError("Bitte eine einzelne Bilddatei wählen.")
+        raise ValueError(tr("Bitte eine einzelne Bilddatei wählen."))
+    return _signature(info)
+
+
+def _signature(info: os.stat_result) -> tuple[int, ...]:
     return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
 
 
 def render(source: Path, settings: dict, directory: Path) -> dict:
     signature = source_signature(source)
     if signature[2] > MAX_SOURCE_BYTES:
-        raise ValueError("Die Vorschau unterstützt Quelldateien bis 256 MiB.")
+        raise ValueError(tr("Die Vorschau unterstützt Quelldateien bis 256 MiB."))
     # Beide Ansichten und der Encoder lesen dieselbe private Quellkopie.
     local = directory / ("source" + source.suffix)
-    shutil.copyfile(source, local)
-    if source_signature(source) != signature:
-        raise ValueError("Die Quelle wurde verändert. Bitte erneut eine Vorschau berechnen.")
+    options = jpegdrop.ImageOptions.from_settings(settings)
+    tag_warning = None
+    with source.open("rb") as original, local.open("wb") as copy:
+        if _signature(os.fstat(original.fileno())) != signature:
+            raise ValueError(tr("Die Quelle wurde verändert. Bitte erneut eine Vorschau berechnen."))
+        # Höchstens die zuvor geprüfte Dateigröße kopieren, auch wenn sie wächst.
+        remaining = signature[2]
+        while remaining:
+            chunk = original.read(min(remaining, 1024 * 1024))
+            if not chunk:
+                break
+            copy.write(chunk)
+            remaining -= len(chunk)
+        if options.preserve_finder_tags:
+            try:
+                tags = finder_tags.read_tags(original.fileno())
+                if tags is not None:
+                    finder_tags.write_tags(local, tags)
+            except OSError as exc:
+                tag_warning = finder_tags.transfer_warning(exc)
+    if remaining or source_signature(source) != signature:
+        raise ValueError(tr("Die Quelle wurde verändert. Bitte erneut eine Vorschau berechnen."))
     with Image.open(local) as opened:
         if opened.width * opened.height > MAX_SOURCE_PIXELS:
-            raise ValueError("Die Vorschau unterstützt Bilder bis 64 Megapixel.")
+            raise ValueError(tr("Die Vorschau unterstützt Bilder bis 64 Megapixel."))
     codec = jpegdrop.get_codec(settings["codec"])
     result = jpegdrop.process_one(local, codec, settings["preset"], "-klein",
-        options=jpegdrop.ImageOptions.from_settings(settings), output_directory=directory / "encoded")
+        options=options, output_directory=directory / "encoded")
+    if tag_warning is not None and tag_warning not in result["warnings"]:
+        result["warnings"].append(tag_warning)
+        if result["status"] == "ok":
+            result["status"] = "warning"
     result["source"] = str(source)
     if result["error"]:
         return {"result": result, "signature": signature}

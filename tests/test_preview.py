@@ -1,5 +1,6 @@
 """Echte Kodierung, Quellschutz und Lebenszyklus der optionalen Vorschau."""
 from pathlib import Path
+import os
 import subprocess
 import sys
 import tempfile
@@ -73,6 +74,25 @@ def test_orientation_and_error_are_shared_with_core(tmp_path):
     assert response["result"]["error_code"] == "target_size_unreachable"
     assert response["result"]["target"] is None
     assert list((failed / "encoded").iterdir()) == []
+
+
+def test_preview_reports_source_tag_read_error(tmp_path, monkeypatch):
+    from app import finder_tags
+    source = tmp_path / "source.png"
+    Image.new("RGB", (8, 8)).save(source)
+    preview = tmp_path / "preview"
+    preview.mkdir()
+
+    def fail_for_original(fd):
+        if Path(source).stat().st_ino == os.fstat(fd).st_ino:
+            raise OSError("Tags der Originaldatei nicht lesbar")
+        return None
+
+    monkeypatch.setattr(finder_tags, "read_tags", fail_for_original)
+    result = render(source, {**jpegdrop.DEFAULT_SETTINGS, "preserve_finder_tags": True}, preview)["result"]
+    assert result["status"] == "warning", result
+    assert result["warnings"][0]["code"] == "finder_tags_failed"
+    assert "Originaldatei" in result["warnings"][0]["message"]
 
 
 def test_preview_rejects_links_like_regular_inventory(tmp_path):

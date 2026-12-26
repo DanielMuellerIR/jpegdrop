@@ -7,6 +7,7 @@ import Foundation as F
 import objc
 
 import jpegdrop
+from app.i18n import tr
 from app.profiles import ProfileStore, active_profile, apply_profile
 
 
@@ -115,52 +116,52 @@ class PreviewWindowController(F.NSObject):
         win = A.NSWindow.alloc().initWithContentRect_styleMask_backing_defer_(
             A.NSMakeRect(0, 0, 1040, 720), A.NSWindowStyleMaskTitled | A.NSWindowStyleMaskClosable |
             A.NSWindowStyleMaskResizable | A.NSWindowStyleMaskMiniaturizable, A.NSBackingStoreBuffered, False)
-        win.setTitle_("JPEGdrop Vergleichsvorschau")
+        win.setTitle_(tr("JPEGdrop Vergleichsvorschau"))
         win.setReleasedWhenClosed_(False); win.setDelegate_(self)
         win.setContentMinSize_(A.NSMakeSize(880, 620))
         button = lambda title, action: A.NSButton.buttonWithTitle_target_action_(title, self, action)
         self._profile = A.NSPopUpButton.alloc().initWithFrame_pullsDown_(A.NSMakeRect(0, 0, 230, 26), False)
-        self._profile.setAccessibilityLabel_("Vorschauprofil")
+        self._profile.setAccessibilityLabel_(tr("Vorschauprofil"))
         self._profile.widthAnchor().constraintEqualToConstant_(230).setActive_(True)
         self._profile.setTarget_(self); self._profile.setAction_("profileChanged:")
-        top = A.NSStackView.stackViewWithViews_([button("Bild wählen…", "chooseSource:"),
-            A.NSTextField.labelWithString_("Profil:"), self._profile, button("Einstellungen…", "settings:"),
-            button("Optionen übernehmen", "refreshOptions:")])
+        top = A.NSStackView.stackViewWithViews_([button(tr("Bild wählen…"), "chooseSource:"),
+            A.NSTextField.labelWithString_(tr("Profil:")), self._profile, button(tr("Einstellungen…"), "settings:"),
+            button(tr("Optionen übernehmen"), "refreshOptions:")])
         top.setSpacing_(10)
-        self._file = A.NSTextField.labelWithString_("Eine einzelne Bilddatei wählen.")
+        self._file = A.NSTextField.labelWithString_(tr("Eine einzelne Bilddatei wählen."))
         self._file.setLineBreakMode_(A.NSLineBreakByTruncatingMiddle)
         self._file.setSelectable_(True)
         self._summary = A.NSTextField.wrappingLabelWithString_(
-            "Profile hier wählen oder offene Formularwerte übernehmen. Es werden keine Einstellungen gespeichert.")
+            tr("Profile hier wählen oder offene Formularwerte übernehmen. Es werden keine Einstellungen gespeichert."))
         self._summary.setTextColor_(A.NSColor.secondaryLabelColor())
-        self._before = A.NSTextField.labelWithString_("Vorher · Quelle")
-        self._after = A.NSTextField.labelWithString_("Nachher · echte Kodierung")
+        self._before = A.NSTextField.labelWithString_(tr("Vorher · Quelle"))
+        self._after = A.NSTextField.labelWithString_(tr("Nachher · echte Kodierung"))
         headings = A.NSStackView.stackViewWithViews_([self._before, self._after])
         headings.setDistribution_(A.NSStackViewDistributionFillEqually); headings.setSpacing_(12)
         self._canvas = ComparisonView.alloc().initWithFrame_(A.NSMakeRect(0, 0, 1000, 400))
-        self._canvas.setAccessibilityLabel_("Vorher und Nachher mit gemeinsamem Ausschnitt. Ziehen verschiebt beide Bilder.")
+        self._canvas.setAccessibilityLabel_(tr("Vorher und Nachher mit gemeinsamem Ausschnitt. Ziehen verschiebt beide Bilder."))
         self._canvas.heightAnchor().constraintGreaterThanOrEqualToConstant_(260).setActive_(True)
-        self._zoom = A.NSTextField.labelWithString_("Einpassen")
+        self._zoom = A.NSTextField.labelWithString_(tr("Einpassen"))
         self._zoom.widthAnchor().constraintEqualToConstant_(125).setActive_(True)
         self._background = A.NSPopUpButton.alloc().initWithFrame_pullsDown_(A.NSMakeRect(0, 0, 180, 26), False)
-        self._background.addItemsWithTitles_(["Schachbrett", "Weiß", "Dunkel", "Ausgabe-Hintergrund"])
-        self._background.setAccessibilityLabel_("Vergleichshintergrund")
+        self._background.addItemsWithTitles_([tr("Schachbrett"), tr("Weiß"), tr("Dunkel"), tr("Ausgabe-Hintergrund")])
+        self._background.setAccessibilityLabel_(tr("Vergleichshintergrund"))
         self._background.setTarget_(self); self._background.setAction_("backgroundChanged:")
-        tools = A.NSStackView.stackViewWithViews_([button("Einpassen", "fit:"), button("100 % Ausgabe", "actual:"),
+        tools = A.NSStackView.stackViewWithViews_([button(tr("Einpassen"), "fit:"), button(tr("100 % Ausgabe"), "actual:"),
             button("−", "zoomOut:"), button("+", "zoomIn:"), self._zoom, self._background])
         tools.setSpacing_(10)
         hint = A.NSTextField.labelWithString_(
-            "Gleicher Ausschnitt · Ziehen verschiebt beide Bilder · Bei Skalierung wird die Quelle proportional dargestellt.")
+            tr("Gleicher Ausschnitt · Ziehen verschiebt beide Bilder · Bei Skalierung wird die Quelle proportional dargestellt."))
         hint.setFont_(A.NSFont.systemFontOfSize_(11)); hint.setTextColor_(A.NSColor.secondaryLabelColor())
-        self._status = A.NSTextField.wrappingLabelWithString_("Noch keine Vorschau.")
+        self._status = A.NSTextField.wrappingLabelWithString_(tr("Noch keine Vorschau."))
         self._status.heightAnchor().constraintGreaterThanOrEqualToConstant_(34).setActive_(True)
         self._status.setSelectable_(True)
-        self._cancel = button("Berechnung abbrechen", "cancel:")
-        self._retry = button("Neu berechnen", "recalculate:")
-        self._convert = button("Mit diesen Optionen konvertieren", "convert:")
+        self._cancel = button(tr("Berechnung abbrechen"), "cancel:")
+        self._retry = button(tr("Neu berechnen"), "recalculate:")
+        self._convert = button(tr("Mit diesen Optionen konvertieren"), "convert:")
         self._convert.setEnabled_(False)
         bottom = A.NSStackView.stackViewWithViews_([self._cancel, self._retry,
-            button("Schließen", "close:"), self._convert])
+            button(tr("Schließen"), "close:"), self._convert])
         bottom.setSpacing_(12)
         content = A.NSStackView.stackViewWithViews_([top, self._file, self._summary, headings,
             self._canvas, tools, hint, self._status, bottom])
@@ -184,13 +185,13 @@ class PreviewWindowController(F.NSObject):
         except (ValueError, OSError) as error:
             self._profiles, problem = (), str(error)
         self._profile.removeAllItems()
-        self._profile.addItemWithTitle_("Benutzerdefiniert")
+        self._profile.addItemWithTitle_(tr("Benutzerdefiniert"))
         for profile in self._profiles:
-            self._profile.addItemWithTitle_(f"„{profile.name}“")
+            self._profile.addItemWithTitle_(tr("„{0}“", profile.display_name))
         values = self._settings
         selected = active_profile(values, self._profiles) if values else None
         self._profile.selectItemAtIndex_(self._profiles.index(selected) + 1 if selected else 0)
-        self._profile.setToolTip_(problem or "Profil gilt nur für diesen Vergleich und dessen Konvertierung.")
+        self._profile.setToolTip_(problem or tr("Profil gilt nur für diesen Vergleich und dessen Konvertierung."))
 
     @objc.python_method
     def _form(self):
@@ -208,23 +209,23 @@ class PreviewWindowController(F.NSObject):
         self._canvas.set_images(None, None, (1, 1))
         if not self._source:
             return
-        self._before.setStringValue_("Vorher · Quelle")
-        self._after.setStringValue_("Nachher · echte Kodierung")
+        self._before.setStringValue_(tr("Vorher · Quelle"))
+        self._after.setStringValue_(tr("Nachher · echte Kodierung"))
         self.backgroundChanged_(None)
         try:
             profile = active_profile(settings, self._profiles)
-            self._generation = self.manager.request(self._source, settings, profile.name if profile else None)
+            self._generation = self.manager.request(self._source, settings, profile.display_name if profile else None)
             codec = jpegdrop.get_codec(settings["codec"])
             preset = jpegdrop.get_preset(codec, settings["preset"])
-            edge = f"max. {settings['max_edge']} px" if settings["max_edge"] else "Originalmaße"
-            limit = f" · max. {settings['target_bytes']} Byte" if settings["target_bytes"] else ""
-            alpha = "Alpha erhalten" if settings["preserve_alpha"] else f"Hintergrund {settings['background']}"
-            destination = {"beside": "neben der Quelle", "subfolder": f"Unterordner {settings['output_subdir']}",
+            edge = f"max. {settings['max_edge']} px" if settings["max_edge"] else tr("Originalmaße")
+            limit = tr(" · max. {0} Byte", settings['target_bytes']) if settings["target_bytes"] else ""
+            alpha = tr("Alpha erhalten") if settings["preserve_alpha"] else tr("Hintergrund {0}", settings['background'])
+            destination = {"beside": tr("neben der Quelle"), "subfolder": tr("Unterordner {0}", settings['output_subdir']),
                            "directory": settings["output_directory"]}[settings["output_mode"]]
-            resize = (f" · weiter verkleinern bis {settings['minimum_target_edge']} px"
+            resize = (tr(" · weiter verkleinern bis {0} px", settings['minimum_target_edge'])
                       if settings["target_bytes"] and settings["allow_target_resize"] else "")
-            self._summary.setStringValue_(f"{codec.label} · {preset.label} · {edge}{limit}{resize}\n{alpha} · Ausgabe: {destination}")
-            self._status.setStringValue_("Vorschau wird berechnet … Quellen und Zielablage bleiben unverändert.")
+            self._summary.setStringValue_(tr("{0} · {1} · {2}{3}{4}\n{5} · Ausgabe: {6}", codec.label, preset.label, edge, limit, resize, alpha, destination))
+            self._status.setStringValue_(tr("Vorschau wird berechnet … Quellen und Zielablage bleiben unverändert."))
         except (ValueError, OSError) as error:
             self.manager.cancel()
             self._status.setStringValue_(str(error))
@@ -234,7 +235,7 @@ class PreviewWindowController(F.NSObject):
             return
         panel = A.NSOpenPanel.openPanel()
         panel.setCanChooseFiles_(True); panel.setCanChooseDirectories_(False); panel.setAllowsMultipleSelection_(False)
-        panel.setMessage_("Ein Bild für den Vorher-/Nachher-Vergleich wählen.")
+        panel.setMessage_(tr("Ein Bild für den Vorher-/Nachher-Vergleich wählen."))
         self._panel = panel
         def finished(response):
             self._panel = None
@@ -266,7 +267,7 @@ class PreviewWindowController(F.NSObject):
             selected = self._profiles[index]
             try:
                 if selected not in ProfileStore().list():
-                    raise ValueError("Das Profil wurde inzwischen geändert. Bitte erneut wählen.")
+                    raise ValueError(tr("Das Profil wurde inzwischen geändert. Bitte erneut wählen."))
                 self._request(apply_profile(self._settings or jpegdrop.load_settings(), selected))
             except (ValueError, OSError) as error:
                 self.manager.cancel(); self._convert.setEnabled_(False); self._status.setStringValue_(str(error))
@@ -298,26 +299,26 @@ class PreviewWindowController(F.NSObject):
             try:
                 images = [A.NSImage.alloc().initWithData_(F.NSData.dataWithContentsOfFile_(state[key])) for key in ("before", "after")]
                 if any(img is None for img in images):
-                    raise ValueError("Die Vergleichsbilder konnten nicht geladen werden.")
+                    raise ValueError(tr("Die Vergleichsbilder konnten nicht geladen werden."))
                 result = state["result"]
                 self._canvas.set_images(*images, (result["output_width"], result["output_height"]))
-                self._before.setStringValue_(f"Vorher · {result['src_bytes']} Byte · {result['source_width']} × {result['source_height']} px")
-                self._after.setStringValue_(f"Nachher · {result['out_bytes']} Byte · {result['output_width']} × {result['output_height']} px")
+                self._before.setStringValue_(tr("Vorher · {0} Byte · {1} × {2} px", result['src_bytes'], result['source_width'], result['source_height']))
+                self._after.setStringValue_(tr("Nachher · {0} Byte · {1} × {2} px", result['out_bytes'], result['output_width'], result['output_height']))
                 warnings = " ".join(w["message"] for w in result["warnings"])
-                self._status.setStringValue_(warnings or "Vorschau bereit. Konvertieren legt eine kollisionssichere Kopie mit genau diesen Optionen an.")
+                self._status.setStringValue_(warnings or tr("Vorschau bereit. Konvertieren legt eine kollisionssichere Kopie mit genau diesen Optionen an."))
                 self._convert.setEnabled_(True)
             except (ValueError, OSError) as error:
                 self._status.setStringValue_(str(error))
         elif state["status"] in {"cancelled", "error"}:
             self._canvas.set_images(None, None, (1, 1))
-            self._status.setStringValue_(state.get("error") or "Vorschau abgebrochen. Keine Ausgabe angelegt.")
+            self._status.setStringValue_(state.get("error") or tr("Vorschau abgebrochen. Keine Ausgabe angelegt."))
 
     def convert_(self, sender):
         # Auch zwischen zwei Timer-Ticks darf kein überholter Formularstand starten.
         self.poll()
         try:
             self.manager.convert(self._generation, self.owner._jobs)
-            self._status.setStringValue_("Auftrag mit den betrachteten Optionen eingereiht. Weitere Drops nutzen weiterhin die gespeicherten Einstellungen.")
+            self._status.setStringValue_(tr("Auftrag mit den betrachteten Optionen eingereiht. Weitere Drops nutzen weiterhin die gespeicherten Einstellungen."))
             self.owner.showJobs_(None)
         except (ValueError, OSError) as error:
             self._status.setStringValue_(str(error)); self._convert.setEnabled_(False)
@@ -341,7 +342,7 @@ class PreviewWindowController(F.NSObject):
 
     def fit_(self, sender):
         self._canvas.fit = True; self._canvas.center = (.5, .5)
-        self._zoom.setStringValue_("Einpassen"); self._canvas.setNeedsDisplay_(True)
+        self._zoom.setStringValue_(tr("Einpassen")); self._canvas.setNeedsDisplay_(True)
 
     def actual_(self, sender):
         self._set_zoom(1.)
@@ -349,7 +350,7 @@ class PreviewWindowController(F.NSObject):
     @objc.python_method
     def _set_zoom(self, zoom):
         self._canvas.fit = False; self._canvas.zoom = max(.0625, min(8, zoom))
-        self._zoom.setStringValue_(f"{self._canvas.zoom * 100:g} % Ausgabe")
+        self._zoom.setStringValue_(tr("{0:g} % Ausgabe", self._canvas.zoom * 100))
         self._canvas.setNeedsDisplay_(True)
 
     def zoomIn_(self, sender):

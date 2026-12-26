@@ -12,6 +12,7 @@ import tempfile
 import threading
 import time
 
+from app.i18n import LANGUAGE, tr
 from app.profiles import OPTION_KEYS, canonical_options
 from app.preview_worker import source_signature
 
@@ -60,7 +61,7 @@ class PreviewManager:
         options = canonical_options({key: value for key, value in settings.items() if key in OPTION_KEYS})
         with self._condition:
             if self._closing or self._paused:
-                raise ValueError("JPEGdrop bereitet ein Update vor oder wird beendet. Keine neue Vorschau möglich.")
+                raise ValueError(tr("JPEGdrop bereitet ein Update vor oder wird beendet. Keine neue Vorschau möglich."))
             self._generation += 1
             request = PreviewRequest(self._generation, os.path.abspath(source), options, profile_name)
             self._pending = (time.monotonic() + self.debounce, request)
@@ -89,11 +90,11 @@ class PreviewManager:
         with self._condition:
             state = self._state
             if self._closing or self._paused or state["status"] != "ready" or state["generation"] != generation:
-                raise ValueError("Bitte eine aktuelle, vollständig berechnete Vorschau abwarten.")
+                raise ValueError(tr("Bitte eine aktuelle, vollständig berechnete Vorschau abwarten."))
             request = state["request"]
             if source_signature(Path(request.source)) != tuple(state["signature"]):
                 self.cancel()
-                raise ValueError("Die Quelle wurde verändert. Bitte die Vorschau erneut berechnen.")
+                raise ValueError(tr("Die Quelle wurde verändert. Bitte die Vorschau erneut berechnen."))
             return jobs.submit([request.source], request.settings(), profile_name=request.profile_name)
 
     def shutdown(self, *, wait=True):
@@ -121,20 +122,20 @@ class PreviewManager:
         script = str(Path(__file__).with_name("preview_worker.py"))
         proc = subprocess.Popen([self.python, "-I", "-B", script, directory],
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-            start_new_session=True)
+            env=dict(os.environ, JPEGDROP_LANGUAGE=LANGUAGE), start_new_session=True)
         deadline = time.monotonic() + self.timeout
         try:
             while proc.poll() is None:
                 if self._obsolete(request):
                     return None
                 if time.monotonic() >= deadline:
-                    raise ValueError("Zeitlimit der Vorschau überschritten. Bitte kleinere Bildmaße wählen.")
+                    raise ValueError(tr("Zeitlimit der Vorschau überschritten. Bitte kleinere Bildmaße wählen."))
                 with self._condition:
                     self._condition.wait(timeout=.05)
             if self._obsolete(request):
                 return None
             if proc.returncode:
-                raise ValueError(f"Vorschauprozess beendet (Exit {proc.returncode}).")
+                raise ValueError(tr("Vorschauprozess beendet (Exit {0}).", proc.returncode))
             return json.loads((root / "response.json").read_text())
         finally:
             self._kill(proc)
@@ -147,7 +148,7 @@ class PreviewManager:
             self._artifact = artifact
             if generation == self._generation:
                 self._state = {"generation": generation, "status": "error",
-                               "error": f"Temporäre Vorschau konnte nicht entfernt werden: {error}"}
+                               "error": tr("Temporäre Vorschau konnte nicht entfernt werden: {0}", error)}
             return False
         return True
 

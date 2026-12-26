@@ -7,6 +7,8 @@ from functools import lru_cache
 
 from PIL import Image
 
+from app.i18n import tr
+
 
 _REF = ctypes.c_void_p
 _CF_INDEX = ctypes.c_long
@@ -90,11 +92,11 @@ class _ImageIO:
 @lru_cache(maxsize=1)
 def _image_io():
     if sys.platform != "darwin":
-        raise OSError("Der HEIC-Encoder ist nur unter macOS verfügbar.")
+        raise OSError(tr("Der HEIC-Encoder ist nur unter macOS verfügbar."))
     try:
         return _ImageIO()
     except (AttributeError, OSError, ValueError) as exc:
-        raise OSError("Der HEIC-Encoder von macOS ist nicht verfügbar.") from exc
+        raise OSError(tr("Der HEIC-Encoder von macOS ist nicht verfügbar.")) from exc
 
 
 @contextmanager
@@ -112,12 +114,12 @@ def _release_scope(io, error):
 def encode(image: Image.Image, quality: int) -> bytes:
     """Kodiert ein vorbereitetes RGB- oder RGBA-Bild ohne Eingabemetadaten."""
     if image.mode not in ("RGB", "RGBA"):
-        raise ValueError("Für HEIC ist ein RGB- oder RGBA-Bild erforderlich.")
+        raise ValueError(tr("Für HEIC ist ein RGB- oder RGBA-Bild erforderlich."))
     if type(quality) is not int or not 0 <= quality <= 100:
-        raise ValueError("Die HEIC-Qualität muss eine ganze Zahl zwischen 0 und 100 sein.")
+        raise ValueError(tr("Die HEIC-Qualität muss eine ganze Zahl zwischen 0 und 100 sein."))
     width, height = image.size
     if width == 0 or height == 0:
-        raise ValueError("Ein leeres Bild kann nicht als HEIC gespeichert werden.")
+        raise ValueError(tr("Ein leeres Bild kann nicht als HEIC gespeichert werden."))
 
     io = _image_io()
     has_alpha = image.mode == "RGBA"
@@ -126,7 +128,7 @@ def encode(image: Image.Image, quality: int) -> bytes:
     # RGBX liefert dieselben Farbwerte in einem 32-Bit-Pixel ohne Alphakanal.
     pixels = image.tobytes("raw", "RGBA" if has_alpha else "RGBX")
     # Der Python-Puffer bleibt bis zur Freigabe des CGImage gültig.
-    with _release_scope(io, "Der HEIC-Encoder konnte das Bild nicht vorbereiten.") as own:
+    with _release_scope(io, tr("Der HEIC-Encoder konnte das Bild nicht vorbereiten.")) as own:
         heic_type = own(io.create_string(None, _HEIC_TYPE, _CF_STRING_ENCODING_UTF8))
         data = own(io.wrap_bytes(None, pixels, len(pixels), io.null_allocator))
         color_space = own(io.create_color_space(io.srgb_name))
@@ -143,17 +145,17 @@ def encode(image: Image.Image, quality: int) -> bytes:
         output = own(io.create_data(None, 0))
         destination = io.create_destination(output, heic_type, 1, None)
         if not destination:
-            raise OSError("Der HEIC-Encoder von macOS ist nicht verfügbar.")
+            raise OSError(tr("Der HEIC-Encoder von macOS ist nicht verfügbar."))
         io.add_image(own(destination), cg_image, options)
         if not io.finalize(destination):
-            raise OSError(f"Der HEIC-Encoder konnte das Bild ({width} × {height}) nicht speichern.")
+            raise OSError(tr("Der HEIC-Encoder konnte das Bild ({0} × {1}) nicht speichern.", width, height))
         return ctypes.string_at(io.data_pointer(output), io.data_length(output))
 
 
 def decode_preview(data: bytes) -> Image.Image:
     """Liest die Vorschau eigener HEIC-Ausgaben in sRGB zurück."""
     io = _image_io()
-    error = "Die HEIC-Vorschau konnte nicht gelesen werden."
+    error = tr("Die HEIC-Vorschau konnte nicht gelesen werden.")
     with _release_scope(io, error) as own:
         contents = own(io.wrap_bytes(None, data, len(data), io.null_allocator))
         source = own(io.create_source(contents, None))

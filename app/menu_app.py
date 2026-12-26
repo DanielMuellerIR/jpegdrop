@@ -56,6 +56,7 @@ _DELEGATE = None  # starke Referenz aufs AppDelegate (NSApp haelt es nur schwach
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 import jpegdrop  # type: ignore  # noqa: E402
+from app.i18n import LANGUAGE, tr
 from app.jobs import JobManager
 from app.jobs_window import JobsWindowController
 from app.updates import JDUpdateController
@@ -77,6 +78,7 @@ JPEGDROP_SCRIPT = os.environ.get("JPEGDROP_SCRIPT", str(HERE.parent / "jpegdrop.
 
 
 import time as _time
+
 _DBG = os.path.expanduser("~/Library/Logs/jpegdrop-debug.log")
 
 
@@ -112,7 +114,7 @@ def show_notification(title: str, body: str, success: bool = True, *, subtitle: 
     # einem Dateinamen) das gerade eingefügte \" wieder zerbrechen.
     def _escape(s: str) -> str:
         return s.replace('\\', '\\\\').replace('"', '\\"')
-    safe_subtitle = _escape(subtitle if subtitle is not None else ("fertig" if success else "Fehler"))
+    safe_subtitle = _escape(subtitle if subtitle is not None else (tr("fertig") if success else tr("Fehler")))
     safe_title = _escape(title)
     safe_body  = _escape(body)
     script = f'display notification "{safe_body}" with title "{safe_title}" subtitle "{safe_subtitle}"'
@@ -185,9 +187,9 @@ class SettingsWindowController(NSObject):
         self._automatic_checks.setState_(AppKit.NSControlStateValueOn if available and updates.automatic_checks
                                          else AppKit.NSControlStateValueOff)
         self._update_info.setStringValue_(
-            "Die Suche lädt den Update-Feed. Installiert wird nach Ihrer Bestätigung, "
-            "sobald alle aktiven Aufträge fertig sind."
-            if available else (updates.problem if updates else "Updates sind nicht verfügbar."))
+            tr("Die Suche lädt den Update-Feed. Installiert wird nach Ihrer Bestätigung, "
+            "sobald alle aktiven Aufträge fertig sind.")
+            if available else (updates.problem if updates else tr("Updates sind nicht verfügbar.")))
         self._window.setContentSize_(self._window.contentView().fittingSize())
 
     @objc.python_method
@@ -208,7 +210,8 @@ class SettingsWindowController(NSObject):
         # Preset direkt aus — keine zweite Auswahl-Schleife nötig.
         self._refresh_presets(None, preset=s["preset"])
         self._max_edge.setStringValue_(str(s["max_edge"]))
-        self._target_size.setStringValue_(str(Decimal(s["target_bytes"]) / 1000).replace(".", ","))
+        size_kb = str(Decimal(s["target_bytes"]) / 1000)
+        self._target_size.setStringValue_(size_kb.replace(".", ",") if LANGUAGE == "de" else size_kb)
         self._target_resize.setState_(AppKit.NSControlStateValueOn if s["allow_target_resize"] else AppKit.NSControlStateValueOff)
         self._target_minimum.setStringValue_(str(s["minimum_target_edge"]))
         self._refresh_target_options()
@@ -242,31 +245,31 @@ class SettingsWindowController(NSObject):
             NSBackingStoreBuffered,
             False,
         )
-        win.setTitle_("JPEGdrop Einstellungen")
+        win.setTitle_(tr("JPEGdrop Einstellungen"))
         # WICHTIG: sonst gibt AppKit das Fenster beim roten Schließen-Knopf
         # frei und der nächste ⌘,-Aufruf greift auf ein freigegebenes Objekt.
         win.setReleasedWhenClosed_(False)
         win.setDelegate_(self)
 
         profile_popup = NSPopUpButton.alloc().initWithFrame_pullsDown_(NSMakeRect(0, 0, 290, 25), False)
-        profile_popup.setAccessibilityLabel_("Profil")
+        profile_popup.setAccessibilityLabel_(tr("Profil"))
         profile_popup.widthAnchor().constraintEqualToConstant_(290).setActive_(True)
         profile_popup.setTarget_(self); profile_popup.setAction_("profileChanged:")
-        manage = NSButton.buttonWithTitle_target_action_("Verwalten…", self, "showProfiles:")
-        profile_row = NSStackView.stackViewWithViews_([NSTextField.labelWithString_("Profil:"), profile_popup, manage])
+        manage = NSButton.buttonWithTitle_target_action_(tr("Verwalten…"), self, "showProfiles:")
+        profile_row = NSStackView.stackViewWithViews_([NSTextField.labelWithString_(tr("Profil:")), profile_popup, manage])
         profile_row.setSpacing_(10)
 
         # --- Formular: Labels + Popups sauber ausgerichtet via NSGridView ---
-        codec_label = NSTextField.labelWithString_("Ziel-Codec:")
+        codec_label = NSTextField.labelWithString_(tr("Ziel-Codec:"))
         codec_popup = NSPopUpButton.alloc().initWithFrame_pullsDown_(
             NSMakeRect(0, 0, 200, 25), False
         )
-        codec_popup.setAccessibilityLabel_("Ziel-Codec")
-        preset_label = NSTextField.labelWithString_("Qualitäts-Preset:")
+        codec_popup.setAccessibilityLabel_(tr("Ziel-Codec"))
+        preset_label = NSTextField.labelWithString_(tr("Qualitäts-Preset:"))
         preset_popup = NSPopUpButton.alloc().initWithFrame_pullsDown_(
             NSMakeRect(0, 0, 320, 25), False
         )
-        preset_popup.setAccessibilityLabel_("Qualitäts-Preset")
+        preset_popup.setAccessibilityLabel_(tr("Qualitäts-Preset"))
         grid = AppKit.NSGridView.gridViewWithViews_(
             [[codec_label, codec_popup], [preset_label, preset_popup]]
         )
@@ -280,9 +283,9 @@ class SettingsWindowController(NSObject):
 
         # --- Hinweistext ---
         info = NSTextField.wrappingLabelWithString_(
-            "Diese Einstellungen werden gespeichert und gelten ab dem nächsten "
+            tr("Diese Einstellungen werden gespeichert und gelten ab dem nächsten "
             "Bild-Drop. Codec + Preset bestimmen das Ausgabeformat und die "
-            "Komprimierung der Kopien."
+            "Komprimierung der Kopien.")
         )
         info.setTextColor_(AppKit.NSColor.secondaryLabelColor())
         info.setFont_(AppKit.NSFont.systemFontOfSize_(AppKit.NSFont.smallSystemFontSize()))
@@ -291,34 +294,34 @@ class SettingsWindowController(NSObject):
         image_separator = AppKit.NSBox.alloc().init()
         image_separator.setBoxType_(AppKit.NSBoxSeparator)
         max_edge = NSTextField.alloc().initWithFrame_(NSMakeRect(0, 0, 120, 24))
-        max_edge.setAccessibilityLabel_("Maximale Bildkante")
+        max_edge.setAccessibilityLabel_(tr("Maximale Bildkante"))
         max_edge.widthAnchor().constraintEqualToConstant_(120).setActive_(True)
         edge_row = NSStackView.stackViewWithViews_([
-            max_edge, NSTextField.labelWithString_("Pixel · 0 = Originalgröße")])
+            max_edge, NSTextField.labelWithString_(tr("Pixel · 0 = Originalgröße"))])
         edge_row.setSpacing_(10)
-        preserve = NSButton.checkboxWithTitle_target_action_("Transparenz erhalten", self, "imageOptionsChanged:")
+        preserve = NSButton.checkboxWithTitle_target_action_(tr("Transparenz erhalten"), self, "imageOptionsChanged:")
         background = AppKit.NSColorWell.alloc().initWithFrame_(NSMakeRect(0, 0, 60, 26))
-        background.setAccessibilityLabel_("Hintergrundfarbe")
+        background.setAccessibilityLabel_(tr("Hintergrundfarbe"))
         background.widthAnchor().constraintEqualToConstant_(60).setActive_(True)
         background.heightAnchor().constraintEqualToConstant_(26).setActive_(True)
         target_size = NSTextField.alloc().initWithFrame_(NSMakeRect(0, 0, 120, 24))
-        target_size.setAccessibilityLabel_("Zielgröße in KB")
+        target_size.setAccessibilityLabel_(tr("Zielgröße in KB"))
         target_size.widthAnchor().constraintEqualToConstant_(120).setActive_(True)
-        size_row = NSStackView.stackViewWithViews_([target_size, NSTextField.labelWithString_("KB · 1000 Byte · 0 = aus")])
+        size_row = NSStackView.stackViewWithViews_([target_size, NSTextField.labelWithString_(tr("KB · 1000 Byte · 0 = aus"))])
         size_row.setSpacing_(10)
         target_minimum = NSTextField.alloc().initWithFrame_(NSMakeRect(0, 0, 80, 24))
-        target_minimum.setAccessibilityLabel_("Mindestkante für Zielgröße")
+        target_minimum.setAccessibilityLabel_(tr("Mindestkante für Zielgröße"))
         target_minimum.widthAnchor().constraintEqualToConstant_(80).setActive_(True)
-        minimum_row = NSStackView.stackViewWithViews_([target_minimum, NSTextField.labelWithString_("Pixel · nur bei Größenlimit")])
+        minimum_row = NSStackView.stackViewWithViews_([target_minimum, NSTextField.labelWithString_(tr("Pixel · nur bei Größenlimit"))])
         minimum_row.setSpacing_(10)
         target_resize = NSButton.checkboxWithTitle_target_action_(
-            "Für Zielgröße weiter verkleinern", self, "targetOptionsChanged:")
+            tr("Für Zielgröße weiter verkleinern"), self, "targetOptionsChanged:")
         image_grid = AppKit.NSGridView.gridViewWithViews_([
-            [NSTextField.labelWithString_("Längere Kante:"), edge_row],
-            [NSTextField.labelWithString_("Transparenz:"), preserve],
-            [NSTextField.labelWithString_("Hintergrund:"), background],
-            [NSTextField.labelWithString_("Zielgröße:"), size_row],
-            [NSTextField.labelWithString_("Mindestkante:"), minimum_row],
+            [NSTextField.labelWithString_(tr("Längere Kante:")), edge_row],
+            [NSTextField.labelWithString_(tr("Transparenz:")), preserve],
+            [NSTextField.labelWithString_(tr("Hintergrund:")), background],
+            [NSTextField.labelWithString_(tr("Zielgröße:")), size_row],
+            [NSTextField.labelWithString_(tr("Mindestkante:")), minimum_row],
         ])
         image_grid.setRowSpacing_(10)
         image_grid.setColumnSpacing_(10)
@@ -334,52 +337,52 @@ class SettingsWindowController(NSObject):
 
         output_separator = AppKit.NSBox.alloc().init()
         output_separator.setBoxType_(AppKit.NSBoxSeparator)
-        recursive = NSButton.checkboxWithTitle_target_action_("Unterordner einbeziehen", None, None)
+        recursive = NSButton.checkboxWithTitle_target_action_(tr("Unterordner einbeziehen"), None, None)
         preserve_finder_tags = NSButton.checkboxWithTitle_target_action_(
-            "Finder-Tags erhalten", self, "imageOptionsChanged:")
+            tr("Finder-Tags erhalten"), self, "imageOptionsChanged:")
         output_options = NSStackView.stackViewWithViews_([recursive, preserve_finder_tags])
         output_options.setSpacing_(16)
         output_mode = NSPopUpButton.alloc().initWithFrame_pullsDown_(NSMakeRect(0, 0, 300, 25), False)
-        output_mode.addItemsWithTitles_(["Neben der Quelle", "Ausgabe-Unterordner", "Gewählter Zielordner"])
-        output_mode.setAccessibilityLabel_("Ausgabeablage")
+        output_mode.addItemsWithTitles_([tr("Neben der Quelle"), tr("Ausgabe-Unterordner"), tr("Gewählter Zielordner")])
+        output_mode.setAccessibilityLabel_(tr("Ausgabeablage"))
         output_mode.setTarget_(self); output_mode.setAction_("outputModeChanged:")
         output_mode.widthAnchor().constraintGreaterThanOrEqualToConstant_(300).setActive_(True)
         output_subdir = NSTextField.alloc().initWithFrame_(NSMakeRect(0, 0, 200, 24))
-        output_subdir.setAccessibilityLabel_("Ausgabe-Unterordner")
+        output_subdir.setAccessibilityLabel_(tr("Ausgabe-Unterordner"))
         output_subdir.widthAnchor().constraintEqualToConstant_(200).setActive_(True)
-        output_path = NSTextField.labelWithString_("Kein Ordner gewählt")
+        output_path = NSTextField.labelWithString_(tr("Kein Ordner gewählt"))
         output_path.setLineBreakMode_(AppKit.NSLineBreakByTruncatingMiddle)
         output_path.widthAnchor().constraintEqualToConstant_(210).setActive_(True)
-        output_path.setAccessibilityLabel_("Gewählter Zielordner")
-        choose = NSButton.buttonWithTitle_target_action_("Ordner wählen…", self, "chooseOutputDirectory:")
+        output_path.setAccessibilityLabel_(tr("Gewählter Zielordner"))
+        choose = NSButton.buttonWithTitle_target_action_(tr("Ordner wählen…"), self, "chooseOutputDirectory:")
         path_row = NSStackView.stackViewWithViews_([output_path, choose])
         path_row.setSpacing_(10)
         output_grid = AppKit.NSGridView.gridViewWithViews_([
-            [NSTextField.labelWithString_("Ausgabe:"), output_mode],
-            [NSTextField.labelWithString_("Unterordner:"), output_subdir],
-            [NSTextField.labelWithString_("Zielordner:"), path_row],
+            [NSTextField.labelWithString_(tr("Ausgabe:")), output_mode],
+            [NSTextField.labelWithString_(tr("Unterordner:")), output_subdir],
+            [NSTextField.labelWithString_(tr("Zielordner:")), path_row],
         ])
         output_grid.setRowSpacing_(10); output_grid.setColumnSpacing_(10)
         output_grid.columnAtIndex_(0).setXPlacement_(AppKit.NSGridCellPlacementTrailing)
         output_info = NSTextField.wrappingLabelWithString_(
-            "Ordner werden vor der Konvertierung eingelesen. In einer anderen Ablage "
-            "bleibt ihre Unterstruktur erhalten; vorhandene Dateien bleiben unverändert.")
+            tr("Ordner werden vor der Konvertierung eingelesen. In einer anderen Ablage "
+            "bleibt ihre Unterstruktur erhalten; vorhandene Dateien bleiben unverändert."))
         output_info.setTextColor_(AppKit.NSColor.secondaryLabelColor())
         output_info.setFont_(AppKit.NSFont.systemFontOfSize_(AppKit.NSFont.smallSystemFontSize()))
         output_info.setPreferredMaxLayoutWidth_(440)
 
         separator = AppKit.NSBox.alloc().init()
         separator.setBoxType_(AppKit.NSBoxSeparator)
-        automatic = NSButton.checkboxWithTitle_target_action_("Automatisch nach Updates suchen", None, None)
+        automatic = NSButton.checkboxWithTitle_target_action_(tr("Automatisch nach Updates suchen"), None, None)
         update_info = NSTextField.wrappingLabelWithString_("")
         update_info.setTextColor_(AppKit.NSColor.secondaryLabelColor())
         update_info.setFont_(AppKit.NSFont.systemFontOfSize_(AppKit.NSFont.smallSystemFontSize()))
         update_info.setPreferredMaxLayoutWidth_(440)
 
         # --- Buttons rechtsbündig; Speichern = Default (Enter), Abbrechen = Esc ---
-        cancel_btn = NSButton.buttonWithTitle_target_action_("Abbrechen", self, "close:")
+        cancel_btn = NSButton.buttonWithTitle_target_action_(tr("Abbrechen"), self, "close:")
         cancel_btn.setKeyEquivalent_(chr(27))  # Escape
-        save_btn = NSButton.buttonWithTitle_target_action_("Speichern", self, "saveAndClose:")
+        save_btn = NSButton.buttonWithTitle_target_action_(tr("Speichern"), self, "saveAndClose:")
         save_btn.setKeyEquivalent_("\r")       # Enter -> blauer Default-Button
         button_row = NSStackView.alloc().init()
         button_row.setOrientation_(0)  # horizontal
@@ -421,6 +424,7 @@ class SettingsWindowController(NSObject):
         content.trailingAnchor().constraintEqualToAnchor_constant_(cv.trailingAnchor(), -20).setActive_(True)
         content.topAnchor().constraintEqualToAnchor_constant_(cv.topAnchor(), 20).setActive_(True)
         content.bottomAnchor().constraintEqualToAnchor_constant_(cv.bottomAnchor(), -20).setActive_(True)
+        content.widthAnchor().constraintGreaterThanOrEqualToConstant_(440).setActive_(True)
         # Hinweistext + Button-Zeile über die volle Breite (Buttons dadurch rechts)
         info.widthAnchor().constraintEqualToAnchor_(content.widthAnchor()).setActive_(True)
         separator.widthAnchor().constraintEqualToAnchor_(content.widthAnchor()).setActive_(True)
@@ -504,8 +508,8 @@ class SettingsWindowController(NSObject):
         path = self._output_directory_value
         home = str(Path.home())
         display = "~" + path[len(home):] if path == home or path.startswith(home + "/") else path
-        self._output_path.setStringValue_(display or "Kein Ordner gewählt")
-        self._output_path.setToolTip_(path or "Bitte einen Zielordner wählen.")
+        self._output_path.setStringValue_(display or tr("Kein Ordner gewählt"))
+        self._output_path.setToolTip_(path or tr("Bitte einen Zielordner wählen."))
         self._output_path.setTextColor_(AppKit.NSColor.labelColor() if mode == "directory"
                                        else AppKit.NSColor.secondaryLabelColor())
         self._window.setContentSize_(self._window.contentView().fittingSize())
@@ -514,7 +518,7 @@ class SettingsWindowController(NSObject):
         panel = AppKit.NSOpenPanel.openPanel()
         panel.setCanChooseFiles_(False); panel.setCanChooseDirectories_(True)
         panel.setAllowsMultipleSelection_(False); panel.setCanCreateDirectories_(True)
-        panel.setPrompt_("Auswählen")
+        panel.setPrompt_(tr("Auswählen"))
         if self._output_directory_value:
             panel.setDirectoryURL_(Foundation.NSURL.fileURLWithPath_(self._output_directory_value))
         self._folder_panel = panel
@@ -536,11 +540,11 @@ class SettingsWindowController(NSObject):
         preserved = self._preserve_alpha.state() == AppKit.NSControlStateValueOn
         self._background.setEnabled_(not preserved)
         alpha_info = (
-            "JPEG entfernt Transparenz mit der gewählten Hintergrundfarbe. Bilder werden niemals vergrößert."
-            if jpeg else "Transparenz optional erhalten; sonst wird die Hintergrundfarbe verwendet. Bilder werden niemals vergrößert.")
-        limit_info = (" JPEG XL behält die gewählte Kodierung. Rekonstruierbare JPEGs werden nicht skaliert."
+            tr("JPEG entfernt Transparenz mit der gewählten Hintergrundfarbe. Bilder werden niemals vergrößert.")
+            if jpeg else tr("Transparenz optional erhalten; sonst wird die Hintergrundfarbe verwendet. Bilder werden niemals vergrößert."))
+        limit_info = (tr(" JPEG XL behält die gewählte Kodierung. Rekonstruierbare JPEGs werden nicht skaliert.")
                       if self._selected_codec_name() == "jxl" else
-                      " Größenlimits senken die Qualität bis q15. Verlustfreie Presets bleiben verlustfrei.")
+                      tr(" Größenlimits senken die Qualität bis q15. Verlustfreie Presets bleiben verlustfrei."))
         self._image_info.setStringValue_(alpha_info + limit_info)
         self._window.setContentSize_(self._window.contentView().fittingSize())
 
@@ -552,12 +556,13 @@ class SettingsWindowController(NSObject):
         codec = jpegdrop.CODECS.get(codec_name)
         if not codec:
             return
-        if preset is None and self._preset_popup.titleOfSelectedItem():
-            preset = self._preset_popup.titleOfSelectedItem().split(" — ", 1)[0]
-        # Preset-Popup füllen mit "name — label"
+        if preset is None and self._preset_popup.selectedItem() is not None:
+            preset = self._preset_popup.selectedItem().representedObject()
+        # Der gespeicherte Schlüssel ist unabhängig vom übersetzten Titel.
         self._preset_popup.removeAllItems()
         for p in codec.presets:
-            self._preset_popup.addItemWithTitle_(f"{p.name} — {p.label}")
+            self._preset_popup.addItemWithTitle_(p.label)
+            self._preset_popup.lastItem().setRepresentedObject_(p.name)
             self._preset_popup.lastItem().setToolTip_(p.description)
         # Den aktuellen Formularwert beibehalten, soweit der neue Codec ihn kennt.
         names = [p.name for p in codec.presets]
@@ -567,20 +572,19 @@ class SettingsWindowController(NSObject):
     @objc.python_method
     def _form_settings(self):
         codec_name = self._selected_codec_name()
-        preset_title = self._preset_popup.titleOfSelectedItem()
-        if codec_name and preset_title:
-            # "name — label" -> "name"
-            preset_name = preset_title.split(" — ", 1)[0].strip()
+        item = self._preset_popup.selectedItem()
+        if codec_name and item is not None:
+            preset_name = item.representedObject()
             try:
                 edge = self._max_edge.stringValue().strip()
                 if not edge.isascii() or not edge.isdecimal():
-                    raise ValueError("Die maximale Bildkante muss eine ganze Zahl ab 0 sein.")
+                    raise ValueError(tr("Die maximale Bildkante muss eine ganze Zahl ab 0 sein."))
                 color = self._background.color().colorUsingColorSpace_(AppKit.NSColorSpace.sRGBColorSpace())
                 background = "#" + "".join(f"{round(max(0, min(1, c)) * 255):02X}"
                     for c in (color.redComponent(), color.greenComponent(), color.blueComponent()))
                 minimum = self._target_minimum.stringValue().strip()
                 if not minimum.isascii() or not minimum.isdecimal() or int(minimum) < 1:
-                    raise ValueError("Die Mindestkante muss eine positive ganze Pixelzahl sein.")
+                    raise ValueError(tr("Die Mindestkante muss eine positive ganze Pixelzahl sein."))
                 options = jpegdrop.ImageOptions(int(edge),
                     self._preserve_alpha.state() == AppKit.NSControlStateValueOn, background,
                     target_bytes=jpegdrop.parse_target_size(self._target_size.stringValue() + "KB"),
@@ -607,7 +611,7 @@ class SettingsWindowController(NSObject):
                 return values
             except (ValueError, OSError) as error:
                 raise ValueError(str(error)) from error
-        raise ValueError("Bitte Codec und Preset wählen.")
+        raise ValueError(tr("Bitte Codec und Preset wählen."))
 
     @objc.python_method
     def _show_error(self, error):
@@ -630,12 +634,12 @@ class SettingsWindowController(NSObject):
         except ValueError:
             active = None
         self._profile_popup.removeAllItems()
-        self._profile_popup.addItemWithTitle_("Profile nicht verfügbar" if self._profile_problem else "Benutzerdefiniert")
+        self._profile_popup.addItemWithTitle_(tr("Profile nicht verfügbar") if self._profile_problem else tr("Benutzerdefiniert"))
         for profile in self._profiles:
-            self._profile_popup.addItemWithTitle_(f"„{profile.name}“")
-            self._profile_popup.lastItem().setToolTip_(profile.name)
+            self._profile_popup.addItemWithTitle_(tr("„{0}“", profile.display_name))
+            self._profile_popup.lastItem().setToolTip_(profile.display_name)
         self._profile_popup.selectItemAtIndex_(self._profiles.index(active) + 1 if active else 0)
-        self._profile_popup.setToolTip_(self._profile_problem or "Profilwahl gilt nach Speichern. Abbrechen verwirft die Formularänderungen.")
+        self._profile_popup.setToolTip_(self._profile_problem or tr("Profilwahl gilt nach Speichern. Abbrechen verwirft die Formularänderungen."))
 
     def profileChanged_(self, sender):
         index = self._profile_popup.indexOfSelectedItem() - 1
@@ -644,7 +648,7 @@ class SettingsWindowController(NSObject):
             try:
                 current = next((profile for profile in ProfileStore().list() if profile.id == selected.id), None)
                 if current != selected:
-                    raise ValueError("Das Profil wurde inzwischen geändert; bitte erneut wählen.")
+                    raise ValueError(tr("Das Profil wurde inzwischen geändert; bitte erneut wählen."))
                 self._set_image_settings(apply_profile({}, current))
             except (ValueError, OSError) as error:
                 self._show_error(error)
@@ -715,8 +719,8 @@ class AppDelegate(NSObject):
         self._updates = JDUpdateController.alloc().init()
         self._updates.can_relaunch = lambda: not self._quit_dialog_open and not self._terminating
         self._updates.on_postponed = lambda: show_notification(
-            "JPEGdrop", "Das Update wartet auf die aktiven Aufträge. Neue Drops sind bis zum Neustart gesperrt.",
-            subtitle="Update wartet")
+            "JPEGdrop", tr("Das Update wartet auf die aktiven Aufträge. Neue Drops sind bis zum Neustart gesperrt."),
+            subtitle=tr("Update wartet"))
         return self
 
     def applicationDidFinishLaunching_(self, notification):
@@ -763,17 +767,17 @@ class AppDelegate(NSObject):
         app_item = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_("JPEGdrop", None, "")
         app_menu = NSMenu.alloc().initWithTitle_("JPEGdrop")
 
-        prefs = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_("Einstellungen…", None, ",")
+        prefs = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(tr("Einstellungen…"), None, ",")
         prefs.setTarget_(self)
         prefs.setAction_(objc.selector(self.showSettings_))
         app_menu.addItem_(prefs)
-        jobs = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_("Aufträge…", "showJobs:", "0")
+        jobs = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(tr("Aufträge…"), "showJobs:", "0")
         jobs.setTarget_(self)
         app_menu.addItem_(jobs)
         self._add_preview_item(app_menu)
         self._add_profile_item(app_menu)
         self._add_finder_items(app_menu)
-        update = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_("Nach Updates suchen…", "checkForUpdates:", "")
+        update = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(tr("Nach Updates suchen…"), "checkForUpdates:", "")
         update.setTarget_(self._updates)
         app_menu.addItem_(update)
         self._add_information_items(app_menu)
@@ -781,20 +785,20 @@ class AppDelegate(NSObject):
         app_menu.addItem_(NSMenuItem.separatorItem())
         # Target nil -> geht an den First Responder (Key-Window / NSApp).
         close_item = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(
-            "Fenster schließen", "performClose:", "w"
+            tr("Fenster schließen"), "performClose:", "w"
         )
         app_menu.addItem_(close_item)
         quit_item = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(
-            "JPEGdrop beenden", "terminate:", "q"
+            tr("JPEGdrop beenden"), "terminate:", "q"
         )
         app_menu.addItem_(quit_item)
 
         app_item.setSubmenu_(app_menu)
         main_menu.addItem_(app_item)
-        edit_item = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_("Bearbeiten", None, "")
-        edit_menu = NSMenu.alloc().initWithTitle_("Bearbeiten")
-        for title, action, key in (("Ausschneiden", "cut:", "x"), ("Kopieren", "copy:", "c"),
-                                   ("Einsetzen", "paste:", "v"), ("Alles auswählen", "selectAll:", "a")):
+        edit_item = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(tr("Bearbeiten"), None, "")
+        edit_menu = NSMenu.alloc().initWithTitle_(tr("Bearbeiten"))
+        for title, action, key in ((tr("Ausschneiden"), "cut:", "x"), (tr("Kopieren"), "copy:", "c"),
+                                   (tr("Einsetzen"), "paste:", "v"), (tr("Alles auswählen"), "selectAll:", "a")):
             edit_menu.addItem_(NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(title, action, key))
         edit_item.setSubmenu_(edit_menu); main_menu.addItem_(edit_item)
         NSApp.setMainMenu_(main_menu)
@@ -804,8 +808,8 @@ class AppDelegate(NSObject):
     @objc.python_method
     def _add_information_items(self, menu):
         menu.addItem_(NSMenuItem.separatorItem())
-        for title, action in (("Projekt und Hilfe…", "showProject:"),
-                              ("Datenschutz…", "showPrivacy:"), ("Impressum…", "showLegal:")):
+        for title, action in ((tr("Projekt und Hilfe…"), "showProject:"),
+                              (tr("Datenschutz…"), "showPrivacy:"), (tr("Impressum…"), "showLegal:")):
             item = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(title, action, "")
             item.setTarget_(self)
             menu.addItem_(item)
@@ -815,10 +819,13 @@ class AppDelegate(NSObject):
             "https://github.com/danielmuellerir/jpegdrop"))
 
     def showPrivacy_(self, sender):
-        local = Path(__file__).resolve().parents[1] / "privacy.html"
+        local = Path(__file__).resolve().parents[1] / f"{LANGUAGE}.lproj" / "privacy.html"
         if not local.is_file():
             local = Path(__file__).resolve().parents[1] / "assets/privacy.html"
-        AppKit.NSWorkspace.sharedWorkspace().openURL_(Foundation.NSURL.fileURLWithPath_(str(local)))
+        url = Foundation.NSURL.fileURLWithPath_(str(local))
+        if LANGUAGE == "en" and local.parent.name == "assets":
+            url = Foundation.NSURL.URLWithString_relativeToURL_("#en", url).absoluteURL()
+        AppKit.NSWorkspace.sharedWorkspace().openURL_(url)
 
     def showLegal_(self, sender):
         AppKit.NSWorkspace.sharedWorkspace().openURL_(Foundation.NSURL.URLWithString_("https://dm0.de/impressum.html"))
@@ -849,8 +856,7 @@ class AppDelegate(NSObject):
                 )
                 if bound is None:
                     raise AttributeError(
-                        f"AppDelegate hat keine Methode '{method_name}' "
-                        f"(oder '{method_name}_')"
+                        tr("AppDelegate hat keine Methode '{0}' (oder '{1}_')", method_name, method_name)
                     )
                 it.setTarget_(self)
                 it.setAction_(objc.selector(bound))
@@ -879,12 +885,12 @@ class AppDelegate(NSObject):
         menu.addItem_(NSMenuItem.separatorItem())
 
         # Einstellungen… (⌘,)
-        prefs_item = menu_item("Einstellungen…", "showSettings", ",")
+        prefs_item = menu_item(tr("Einstellungen…"), "showSettings", ",")
         menu.addItem_(prefs_item)
-        menu.addItem_(menu_item("Aufträge…", "showJobs", "0"))
+        menu.addItem_(menu_item(tr("Aufträge…"), "showJobs", "0"))
         self._add_preview_item(menu)
         self._add_finder_items(menu)
-        update = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_("Nach Updates suchen…", "checkForUpdates:", "")
+        update = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(tr("Nach Updates suchen…"), "checkForUpdates:", "")
         update.setTarget_(self._updates)
         menu.addItem_(update)
 
@@ -897,11 +903,11 @@ class AppDelegate(NSObject):
         menu.addItem_(NSMenuItem.separatorItem())
 
         # Über / Beenden
-        about_item = menu_item(f"Über JPEGdrop (v{jpegdrop.__version__})")
+        about_item = menu_item(tr("Über JPEGdrop (v{0})", jpegdrop.__version__))
         about_item.setEnabled_(False)
         menu.addItem_(about_item)
         self._add_information_items(menu)
-        quit_item = menu_item("Beenden", "quit", "q")
+        quit_item = menu_item(tr("Beenden"), "quit", "q")
         menu.addItem_(quit_item)
 
         self._status_item.setMenu_(menu)
@@ -912,15 +918,16 @@ class AppDelegate(NSObject):
         codec_label = codec.label if codec else s["codec"]
         try:
             active = active_profile(s, ProfileStore().list())
-            name = f"Profil „{active.name}“" if active else "Benutzerdefiniert"
+            name = tr("Profil „{0}“", active.display_name) if active else tr("Benutzerdefiniert")
         except (ValueError, OSError):
-            name = "Profile nicht verfügbar"
-        return f"Aktiv: {name} · {codec_label} · {s['preset']}"
+            name = tr("Profile nicht verfügbar")
+        return tr("Aktiv: {0} · {1} · {2}", name, codec_label,
+                  jpegdrop.get_preset(codec, s["preset"]).label)
 
     @objc.python_method
     def _add_profile_item(self, menu):
-        item = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_("Profil", None, "")
-        submenu = NSMenu.alloc().initWithTitle_("Profil")
+        item = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(tr("Profil"), None, "")
+        submenu = NSMenu.alloc().initWithTitle_(tr("Profil"))
         submenu.setDelegate_(self)
         self._profile_menus.append(submenu)
         item.setSubmenu_(submenu); menu.addItem_(item)
@@ -938,18 +945,18 @@ class AppDelegate(NSObject):
         for menu in self._profile_menus:
             menu.removeAllItems()
             custom = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(
-                "Profile nicht verfügbar" if problem else "Benutzerdefiniert", None, "")
+                tr("Profile nicht verfügbar") if problem else tr("Benutzerdefiniert"), None, "")
             custom.setState_(0 if active else 1); custom.setEnabled_(False)
             if problem:
                 custom.setToolTip_(problem)
             menu.addItem_(custom)
             for profile in profiles:
-                item = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(f"„{profile.name}“", "setProfile:", "")
+                item = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(tr("„{0}“", profile.display_name), "setProfile:", "")
                 item.setTarget_(self); item.setRepresentedObject_(profile.id)
                 item.setState_(1 if profile == active else 0)
                 menu.addItem_(item)
             menu.addItem_(NSMenuItem.separatorItem())
-            item = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_("Profile verwalten…", "showProfiles:", "")
+            item = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(tr("Profile verwalten…"), "showProfiles:", "")
             item.setTarget_(self); menu.addItem_(item)
 
     def menuNeedsUpdate_(self, menu):
@@ -960,8 +967,8 @@ class AppDelegate(NSObject):
 
     @objc.python_method
     def _add_finder_items(self, menu):
-        for title, action in (("Finder-Schnellaktion einrichten…", "installFinderAction:"),
-                              ("Finder-Schnellaktion entfernen…", "removeFinderAction:")):
+        for title, action in ((tr("Finder-Schnellaktion einrichten…"), "installFinderAction:"),
+                              (tr("Finder-Schnellaktion entfernen…"), "removeFinderAction:")):
             item = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(title, action, "")
             item.setTarget_(self); menu.addItem_(item)
 
@@ -976,25 +983,25 @@ class AppDelegate(NSObject):
             message = FinderAction().install()
         except (ValueError, OSError) as error:
             message = str(error)
-        self._alert("Finder-Schnellaktion", message)
+        self._alert(tr("Finder-Schnellaktion"), message)
 
     def removeFinderAction_(self, sender):
         try:
             message = FinderAction().remove()
         except (ValueError, OSError) as error:
             message = str(error)
-        self._alert("Finder-Schnellaktion", message)
+        self._alert(tr("Finder-Schnellaktion"), message)
 
     def setProfile_(self, sender):
         identifier = sender.representedObject()
         try:
             profile = next((p for p in ProfileStore().list() if p.id == identifier), None)
             if profile is None or profile != self._menu_profiles.get(identifier):
-                raise ValueError("Das Profil wurde inzwischen geändert; bitte erneut wählen.")
+                raise ValueError(tr("Das Profil wurde inzwischen geändert; bitte erneut wählen."))
             jpegdrop.save_settings(apply_profile(jpegdrop.load_settings(), profile))
             self._settings_saved()
         except (ValueError, OSError) as error:
-            self._alert("Profil konnte nicht angewandt werden", str(error))
+            self._alert(tr("Profil konnte nicht angewandt werden"), str(error))
 
     def showProfiles_(self, sender):
         self.showSettings_(sender)
@@ -1069,13 +1076,13 @@ class AppDelegate(NSObject):
 
     @objc.python_method
     def _add_preview_item(self, menu):
-        item = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_("Vergleichsvorschau…", "showPreview:", "")
+        item = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(tr("Vergleichsvorschau…"), "showPreview:", "")
         item.setTarget_(self)
         menu.addItem_(item)
 
     def showPreview_(self, sender):
         if self._preview_paused or self._terminating:
-            self._alert("Vorschau nicht verfügbar", "JPEGdrop bereitet ein Update vor oder wird beendet.")
+            self._alert(tr("Vorschau nicht verfügbar"), tr("JPEGdrop bereitet ein Update vor oder wird beendet."))
             return
         if self._preview is None:
             self._preview = PreviewManager(VENV_PY)
@@ -1132,17 +1139,17 @@ class AppDelegate(NSObject):
             active = sum(j.active for j in jobs)
             self._status_item.button().setTitle_(f"JD {running.completed}/{len(running.paths)}" if running else "JD")
             self._status_item.button().setToolTip_(
-                f"{active} aktive Aufträge" + (f" · {running.current}" if running and running.current else ""))
+                tr("Aktive Aufträge: {0}", active) + (f" · {running.current}" if running and running.current else ""))
             for job in jobs:
                 if not job.active and job.id not in self._notified_jobs:
                     self._notified_jobs.add(job.id)
                     message = jpegdrop.batch_message(job.all_results)
                     if job.problem:
                         message += f"\n{job.problem}"
-                    show_notification(f"JPEGdrop · Auftrag {job.number}", message,
+                    show_notification(tr("JPEGdrop · Auftrag {0}", job.number), message,
                                       success=job.state == "completed",
-                                      subtitle={"cancelled": "abgebrochen", "partial": "Teilerfolg",
-                                                "failed": "Fehler", "completed": "fertig"}[job.state])
+                                      subtitle={"cancelled": tr("abgebrochen"), "partial": tr("Teilerfolg"),
+                                                "failed": tr("Fehler"), "completed": tr("fertig")}[job.state])
             self._notified_jobs.intersection_update(j.id for j in jobs)
         if self._terminating and self._jobs.stopped and (self._preview is None or self._preview.stopped):
             self._jobs_timer.invalidate()
@@ -1157,11 +1164,11 @@ class AppDelegate(NSObject):
             if icon is not None:
                 # mainBundle ist beim eingebetteten Interpreter Python.app.
                 alert.setIcon_(icon)
-            alert.setMessageText_("Aktive Aufträge abbrechen und JPEGdrop beenden?")
+            alert.setMessageText_(tr("Aktive Aufträge abbrechen und JPEGdrop beenden?"))
             alert.setInformativeText_(
-                "Laufende und wartende Aufträge werden abgebrochen. Bereits erzeugte Dateien bleiben erhalten.")
-            alert.addButtonWithTitle_("Weiterarbeiten")
-            alert.addButtonWithTitle_("Abbrechen und beenden")
+                tr("Laufende und wartende Aufträge werden abgebrochen. Bereits erzeugte Dateien bleiben erhalten."))
+            alert.addButtonWithTitle_(tr("Weiterarbeiten"))
+            alert.addButtonWithTitle_(tr("Abbrechen und beenden"))
             self._quit_dialog_open = True
             try:
                 choice = alert.runModal()
@@ -1191,7 +1198,7 @@ class AppDelegate(NSObject):
         menu = NSMenu.alloc().init()
 
         # Das Dock-Menü lebt nur für diesen Aufruf; keine alten Menüs festhalten.
-        item = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_("Profil", None, "")
+        item = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(tr("Profil"), None, "")
         submenu = NSMenu.alloc().init()
         try:
             profiles = ProfileStore().list()
@@ -1200,7 +1207,7 @@ class AppDelegate(NSObject):
         except (ValueError, OSError):
             profiles, active = (), None
         for profile in profiles:
-            entry = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(f"„{profile.name}“", "setProfile:", "")
+            entry = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(tr("„{0}“", profile.display_name), "setProfile:", "")
             entry.setTarget_(self); entry.setRepresentedObject_(profile.id)
             entry.setState_(1 if profile == active else 0); submenu.addItem_(entry)
         item.setSubmenu_(submenu); menu.addItem_(item)
@@ -1234,11 +1241,11 @@ class AppDelegate(NSObject):
         menu.addItem_(preset_item)
 
         menu.addItem_(NSMenuItem.separatorItem())
-        prefs = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_("Einstellungen…", None, ",")
+        prefs = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(tr("Einstellungen…"), None, ",")
         prefs.setTarget_(self)
         prefs.setAction_(objc.selector(self.showSettings_))
         menu.addItem_(prefs)
-        jobs = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_("Aufträge…", "showJobs:", "")
+        jobs = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(tr("Aufträge…"), "showJobs:", "")
         jobs.setTarget_(self)
         menu.addItem_(jobs)
         self._add_preview_item(menu)
@@ -1286,19 +1293,19 @@ class AppDelegate(NSObject):
             if notify_if_empty and any(Path(p).suffix.lower() != ".py" for p in paths):
                 show_notification(
                     "JPEGdrop",
-                    "Keine unterstützten Bilddateien im Drop.",
+                    tr("Keine unterstützten Bilddateien im Drop."),
                     success=False,
                 )
             return
         try:
-            skipped = {p: "Datei fehlt oder das Format wird vom Droplet nicht unterstützt."
+            skipped = {p: tr("Datei fehlt oder das Format wird vom Droplet nicht unterstützt.")
                        for p in paths if p not in real}
             settings = jpegdrop.load_settings()
             try:
                 profile = active_profile(settings, ProfileStore().list())
             except (ValueError, OSError):
                 profile = None
-            self._jobs.submit(real, settings, skipped=skipped, profile_name=profile.name if profile else None)
+            self._jobs.submit(real, settings, skipped=skipped, profile_name=profile.display_name if profile else None)
         except ValueError as exc:
             show_notification("JPEGdrop", str(exc), success=False)
 

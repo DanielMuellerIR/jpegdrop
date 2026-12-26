@@ -152,7 +152,7 @@ def test_cli_rejects_a_suffix_that_cannot_fit_a_stem():
     """Ein zu langes --suffix scheitert vor dem ersten Dateizugriff verständlich."""
     suffix = "x" * (jpegdrop.NAME_MAX - len(".jpg"))
     proc = subprocess.run(
-        [sys.executable, str(Path(jpegdrop.__file__)), "--suffix", suffix, "fehlt.jpg"],
+        [sys.executable, str(Path(jpegdrop.__file__)), "--codec", "jpeg", "--suffix", suffix, "fehlt.jpg"],
         capture_output=True,
         text=True,
         timeout=20,
@@ -386,8 +386,9 @@ def test_settings_codec_switch_selects_and_saves_compatible_preset():
                 assert not controller._window.isVisible()
                 controller._codec_popup.selectItemAtIndex_(controller._codec_names.index(target_codec))
                 controller.codecChanged_(controller._codec_popup)
-                title = controller._preset_popup.titleOfSelectedItem()
-                assert title.split(" — ", 1)[0] == expected, title
+                item = controller._preset_popup.selectedItem()
+                assert item.representedObject() == expected
+                assert item.title() == jpegdrop.get_preset(jpegdrop.CODECS[target_codec], expected).label
                 controller.saveAndClose_(None)
                 save.assert_called_once_with({**jpegdrop.DEFAULT_SETTINGS, "codec": target_codec, "preset": expected})
     finally:

@@ -11,7 +11,12 @@ JPEGdrop erzeugt aus Bildern auf seinem macOS-Dock-Icon kleinere, metadatenfreie
 3. Im **JD**-Menü oder unter **Einstellungen…** (⌘,) ein Profil oder Codec und Preset wählen.
 4. Bilder oder Ordner auf das Dock- oder Finder-Icon der App ziehen.
 
-Die Oberfläche ist deutsch. Standard ist **JPEG · hoch** (Qualität 85).
+Steht Deutsch in macOS an erster Stelle der bevorzugten Sprachen, verwendet
+JPEGdrop Deutsch. Für alle anderen Sprachen verwendet es Englisch. Nach einem
+Sprachwechsel JPEGdrop neu starten. Gespeicherte Einstellungen und eigene
+Profilnamen bleiben erhalten.
+
+Standard ist **JPEG · Hoch** (Qualität 85).
 JPEGdrop wird ausschließlich für Apple Silicon gebaut. Das Bundle weist macOS
 12.0 als Mindestversion aus; Release-Tests liefen auf macOS 26.7.3. Die Ausführung
 auf macOS 12 ist noch nicht belegt. Getestete Systeme stehen in den Release Notes.
@@ -34,10 +39,14 @@ Einzelbilder lassen sich einlesen. JPEG XL ist nur als Zielformat verfügbar.
 - **Finder-Tags erhalten** übernimmt die Tags der Quelle in die Kopie.
   Die Option ist standardmäßig aus. Tags können persönliche Angaben enthalten.
   Scheitert die Übertragung, erscheint eine Warnung.
-- **AVIF (10 Bit)** schreibt AVIF mit 10 Bit. Bei 16-Bit-Graustufenbildern ohne
-  Farbprofil und Transparenzschlüssel bleibt die zusätzliche Präzision erhalten.
-  Farbbilder durchlaufen eine RGB- oder RGBA-Verarbeitung mit 8 Bit. Bereits
-  beim Einlesen verlorene Abstufungen lassen sich dadurch nicht zurückholen.
+- **AVIF (10 Bit)** liest RGB- und RGBA-Bilder in PNG, TIFF, HEIC, AVIF, JPEG
+  und JPEG 2000 direkt über Core Image ein. JPEGdrop verarbeitet die sRGB-Pixel,
+  Transparenz und Verkleinerung mit 16 Bit pro Kanal. Das erhält feine Verläufe
+  aus hochauflösenden Farbdaten für die 10-Bit-AVIF-Ausgabe in SDR. Fehlende
+  Tonwerte aus 8-Bit-Originalen lassen sich nicht wiederherstellen. Unter macOS
+  12 liest Pillow AVIF-Quellen mit 8 Bit ein und JPEGdrop zeigt eine Warnung.
+  Bei 16-Bit-Graustufenbildern ohne Farbprofil und Transparenzschlüssel bleibt
+  die zusätzliche Präzision ebenfalls erhalten.
 - **HEIC** verwendet ImageIO. macOS wählt den Encoder für das jeweilige Bild.
 - **JPEG XL** bietet `hoch` (Distanz 1,0) und `verlustfrei` (Distanz 0 für die
   aufbereiteten Pixel). Das separate Preset `jpeg` übernimmt die JPEG-Koeffizienten.
@@ -70,6 +79,11 @@ in transparenten Bereichen erhält. Das PNG-Preset mit 256 Farben kann Farb-
 und Alphastufen reduzieren.
 Auch das höchste JPEG-Preset arbeitet verlustbehaftet. Schon optimierte Bilder
 können größer werden; Dateigrößen und Warnungen werden entsprechend angezeigt.
+
+Der Export als 10-Bit-AVIF und die JPEG-Rekonstruktion unterstützen
+Quelldateien bis 256 MiB. Falls Core Image ein von Pillow
+lesbares TIFF nicht dekodieren kann, verwendet JPEGdrop die verfügbaren
+8-Bit-Farbdaten und zeigt eine Warnung an.
 
 ## Ordner und Ausgabeablage
 
@@ -188,6 +202,9 @@ im Kontextmenü aufrufen. Falls sie fehlt: Systemeinstellungen → Allgemein →
 Anmeldeobjekte & Erweiterungen → Finder aktivieren; die Bezeichnung hängt von
 macOS ab. JPEGdrop verändert diese Systemeinstellungen nicht.
 
+Wer die bisherige rein deutsche Schnellaktion installiert hat, kann sie im
+App-Menü entfernen und erneut einrichten, um den englischen Titel zu ergänzen.
+
 Die Aktion öffnet die installierte App mit den gewählten Pfaden und ihren
 gespeicherten Optionen; ungespeicherte Formularwerte gelten dafür nicht.
 Leerzeichen, Anführungszeichen und andere Dateinamenzeichen werden als Argumente
@@ -261,6 +278,11 @@ Auch die heruntergeladene App enthält eine headless nutzbare CLI:
 "/Applications/JPEGdrop.app/Contents/Resources/python/bin/python3" -I -B \
   "/Applications/JPEGdrop.app/Contents/Resources/jpegdrop.py" --json foto.heic
 ```
+
+`--list-presets` zeigt die Namen in der aktuellen Sprache. Deutsche und englische
+Preset-Namen funktionieren in beiden Sprachen, etwa `--preset hoch` und
+`--preset high`. Einstellungen und JSON behalten die bisherigen Schlüssel.
+Das Standardsuffix für Dateinamen bleibt in beiden Sprachen `-klein`.
 
 Ohne explizite Optionsflags gelten die gespeicherten App-Einstellungen.
 `--profile NAME` verwendet das Profil als vollständige Bild-/Ablagebasis;

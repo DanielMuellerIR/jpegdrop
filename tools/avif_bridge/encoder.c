@@ -5,6 +5,8 @@ enum PixelFormat {
     RGB8,
     RGBA8,
     GRAY16,
+    RGBX16,
+    RGBA16,
 };
 
 int jpegdrop_avif_abi_version(void);
@@ -16,7 +18,7 @@ int jpegdrop_avif_encode(const uint8_t *pixels, uint32_t width, uint32_t height,
 
 int jpegdrop_avif_abi_version(void)
 {
-    return 1;
+    return 3;
 }
 
 void jpegdrop_avif_free(void *pixels)
@@ -53,6 +55,12 @@ int jpegdrop_avif_encode(const uint8_t *pixels, uint32_t width, uint32_t height,
         case RGBA8:
             rgb.format = AVIF_RGB_FORMAT_RGBA;
             rgb.depth = 8;
+            break;
+        case RGBX16:
+        case RGBA16:
+            rgb.format = AVIF_RGB_FORMAT_RGBA;
+            rgb.ignoreAlpha = input_format == RGBX16;
+            rgb.depth = 16;
             break;
         case GRAY16:
             rgb.format = AVIF_RGB_FORMAT_GRAY;

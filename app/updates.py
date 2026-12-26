@@ -4,6 +4,8 @@ from pathlib import Path
 import objc
 import Foundation as F
 
+from app.i18n import tr
+
 
 objc.registerMetaDataForSelector(b"SPUUpdater", b"startUpdater:", {
     "arguments": {2: {"type_modifier": b"o"}},
@@ -21,7 +23,7 @@ class JDUpdateController(F.NSObject):
         if self is None:
             return None
         self.available = False
-        self.problem = "Updates benötigen die gebaute JPEGdrop-App."
+        self.problem = tr("Updates benötigen die gebaute JPEGdrop-App.")
         self.last_error = None
         self.updater = None
         self.driver = None
@@ -42,7 +44,7 @@ class JDUpdateController(F.NSObject):
         try:
             bundle = F.NSBundle.bundleWithPath_(str(root))
             if bundle.bundleIdentifier() != "de.dm0.jpegdrop":
-                raise ValueError("Das Update-Ziel ist keine JPEGdrop-App.")
+                raise ValueError(tr("Das Update-Ziel ist keine JPEGdrop-App."))
             framework = root / "Contents/Frameworks/Sparkle.framework"
             objc.loadBundle("JDSparkle", {}, bundle_path=str(framework))
             driver_class = objc.lookUpClass("SPUStandardUserDriver")
@@ -53,7 +55,7 @@ class JDUpdateController(F.NSObject):
                 bundle, bundle, self.driver, self)
             started, error = self.updater.startUpdater_(None)
             if not started:
-                raise ValueError(str(error.localizedDescription()) if error else "Sparkle konnte nicht starten.")
+                raise ValueError(str(error.localizedDescription()) if error else tr("Sparkle konnte nicht starten."))
             # Diese Optionen sind in JPEGdrop nicht freigegeben, auch wenn alte
             # Host-Defaults von einem früheren Test noch abweichende Werte haben.
             if self.updater.sendsSystemProfile():
@@ -64,7 +66,7 @@ class JDUpdateController(F.NSObject):
             self.problem = None
             return True
         except (ImportError, OSError, ValueError, objc.error) as error:
-            self.problem = f"Updates sind derzeit nicht verfügbar: {error}"
+            self.problem = tr("Updates sind derzeit nicht verfügbar: {0}", error)
             return False
 
     @property

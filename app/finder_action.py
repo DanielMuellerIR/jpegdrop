@@ -13,10 +13,20 @@ import stat
 import subprocess
 import tempfile
 
+from app.i18n import tr
+
 WORKFLOW_NAME = "Mit JPEGdrop konvertieren.workflow"
 INSTALLED_APP = Path("/Applications/JPEGdrop.app")
 BUNDLE_ID = "de.dm0.jpegdrop"
 RECEIPT = "Contents/jpegdrop-receipt.json"
+BASE_FILES = {"Contents/Info.plist", "Contents/document.wflow"}
+SERVICE_STRINGS = {lang: f"Contents/Resources/{lang}.lproj/ServicesMenu.strings" for lang in ("de", "en")}
+
+
+def _directories(files) -> set[Path]:
+    return {parent for name in files for parent in Path(name).parents if parent != Path(".")}
+
+
 SCRIPT = '''set -eu
 app=/Applications/JPEGdrop.app
 [ "$#" -gt 0 ] || exit 0
@@ -50,7 +60,11 @@ def workflow_files() -> dict[str, bytes]:
         "serviceProcessesInput": False, "workflowTypeIdentifier": "com.apple.Automator.servicesMenu",
         "useAutomaticInputType": False, "presentationMode": 15,
     }
-    info = {"NSServices": [{"NSMenuItem": {"default": "Mit JPEGdrop konvertieren"},
+    # Der Dateiname bleibt stabil, damit die Aktion auch nach einem
+    # Sprachwechsel erkannt und nur anhand ihres Belegs entfernt wird.
+    german = "Mit JPEGdrop konvertieren"
+    english = "Convert with JPEGdrop"
+    info = {"CFBundleDevelopmentRegion": "en", "NSServices": [{"NSMenuItem": {"default": english},
         "NSMessage": "runWorkflowAsService", "NSRequiredContext": {"NSApplicationIdentifier": "com.apple.finder"},
         "NSSendFileTypes": ["public.item"]}]}
     files = {
@@ -58,6 +72,8 @@ def workflow_files() -> dict[str, bytes]:
         "Contents/document.wflow": plistlib.dumps({"AMDocumentVersion": "2", "AMApplicationBuild": "523",
             "AMApplicationVersion": "2.10", "actions": [{"action": action}], "connectors": {}, "workflowMetaData": metadata}),
     }
+    for language, title in (("de", german), ("en", english)):
+        files[SERVICE_STRINGS[language]] = plistlib.dumps({english: title, "default": title})
     files[RECEIPT] = (json.dumps({"owner": BUNDLE_ID, "schema": 1,
         "files": {name: hashlib.sha256(data).hexdigest() for name, data in files.items()}}, sort_keys=True) + "\n").encode()
     return files
@@ -73,9 +89,9 @@ def verify_installed_app() -> None:
         try:
             result = subprocess.run(command, capture_output=True, timeout=30)
         except subprocess.TimeoutExpired as error:
-            raise ValueError("Die Prüfung der installierten JPEGdrop-App hat zu lange gedauert.") from error
+            raise ValueError(tr("Die Prüfung der installierten JPEGdrop-App hat zu lange gedauert.")) from error
         if result.returncode:
-            raise ValueError("Bitte zuerst eine gültig signierte und notarisierte JPEGdrop-App nach /Applications installieren.")
+            raise ValueError(tr("Bitte zuerst eine gültig signierte und notarisierte JPEGdrop-App nach /Applications installieren."))
 
 
 def rename_exclusive(source: Path, destination: Path) -> None:
@@ -100,14 +116,14 @@ class FinderAction:
             if root.is_symlink() or not root.is_dir():
                 raise ValueError()
             files = {}
+            directories = set()
             for entry in root.rglob("*"):
                 mode = entry.lstat().st_mode
                 if entry.is_symlink() or not (stat.S_ISREG(mode) or stat.S_ISDIR(mode)):
                     raise ValueError()
                 name = str(entry.relative_to(root))
                 if stat.S_ISDIR(mode):
-                    if name != "Contents":
-                        raise ValueError()
+                    directories.add(Path(name))
                 else:
                     if entry.stat().st_size > 1024 * 1024:
                         raise ValueError()
@@ -115,13 +131,14 @@ class FinderAction:
             receipt = json.loads(files[RECEIPT])
             if (set(receipt) != {"schema", "owner", "files"} or type(receipt["schema"]) is not int
                     or receipt["schema"] != 1 or receipt["owner"] != BUNDLE_ID
-                    or set(receipt["files"]) != {"Contents/Info.plist", "Contents/document.wflow"}
+                    or set(receipt["files"]) not in (BASE_FILES, BASE_FILES | set(SERVICE_STRINGS.values()))
+                    or directories != _directories(files)
                     or set(files) != {*receipt["files"], RECEIPT}
                     or any(hashlib.sha256(files[name]).hexdigest() != digest for name, digest in receipt["files"].items())):
                 raise ValueError()
             return files
         except (ValueError, KeyError, TypeError, UnicodeError, OSError) as error:
-            raise ValueError("Die vorhandene Schnellaktion ist fremd oder wurde geändert; sie bleibt erhalten.") from error
+            raise ValueError(tr("Die vorhandene Schnellaktion ist fremd oder wurde geändert; sie bleibt erhalten.")) from error
 
     def _lock(self):
         self.services.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -131,19 +148,24 @@ class FinderAction:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             lock.close()
-            raise ValueError("Die Finder-Schnellaktion wird gerade bearbeitet; bitte erneut versuchen.") from None
+            raise ValueError(tr("Die Finder-Schnellaktion wird gerade bearbeitet; bitte erneut versuchen.")) from None
         return lock
 
     def install(self) -> str:
         verify_installed_app()
         with self._lock():
             if self.path.exists() or self.path.is_symlink():
-                self._owned_files(self.path)
-                return "Die JPEGdrop-Schnellaktion ist bereits eingerichtet."
+                existing = self._owned_files(self.path)
+                if SERVICE_STRINGS["en"] not in existing:
+                    return tr("Die bisherige Schnellaktion ist nur auf Deutsch verfügbar. "
+                              "Für beide Sprachen die Aktion entfernen und erneut einrichten.")
+                return tr("Die JPEGdrop-Schnellaktion ist bereits eingerichtet.")
             temporary = Path(tempfile.mkdtemp(prefix=".jpegdrop-finder-", dir=self.services))
             try:
-                (temporary / "Contents").mkdir(mode=0o700)
-                for name, data in workflow_files().items():
+                files = workflow_files()
+                for folder in sorted(_directories(files)):
+                    (temporary / folder).mkdir(mode=0o700)
+                for name, data in files.items():
                     target = temporary / name
                     with target.open("xb") as output:
                         os.chmod(target, 0o600)
@@ -152,12 +174,12 @@ class FinderAction:
             finally:
                 if temporary.exists():
                     shutil.rmtree(temporary)
-        return "Finder-Schnellaktion eingerichtet. Falls nötig unter Systemeinstellungen → Allgemein → Anmeldeobjekte & Erweiterungen → Finder aktivieren."
+        return tr("Finder-Schnellaktion eingerichtet. Falls nötig unter Systemeinstellungen → Allgemein → Anmeldeobjekte & Erweiterungen → Finder aktivieren.")
 
     def remove(self) -> str:
         with self._lock():
             if not self.path.exists() and not self.path.is_symlink():
-                return "Die JPEGdrop-Schnellaktion ist nicht eingerichtet."
+                return tr("Die JPEGdrop-Schnellaktion ist nicht eingerichtet.")
             original = self._owned_files(self.path)
             temporary = Path(tempfile.mkdtemp(prefix=".jpegdrop-finder-", dir=self.services))
             moved = temporary / WORKFLOW_NAME
@@ -165,15 +187,16 @@ class FinderAction:
                 rename_exclusive(self.path, moved)
                 try:
                     if self._owned_files(moved) != original:
-                        raise ValueError("Die Schnellaktion wurde inzwischen geändert; sie bleibt erhalten.")
+                        raise ValueError(tr("Die Schnellaktion wurde inzwischen geändert; sie bleibt erhalten."))
                 except (ValueError, OSError):
                     rename_exclusive(moved, self.path)
                     raise
                 for name in original:
                     (moved / name).unlink()
-                (moved / "Contents").rmdir()
+                for folder in sorted(_directories(original), reverse=True):
+                    (moved / folder).rmdir()
                 moved.rmdir()
             finally:
                 if not moved.exists():
                     temporary.rmdir()
-        return "JPEGdrop-Schnellaktion entfernt."
+        return tr("JPEGdrop-Schnellaktion entfernt.")

@@ -2,6 +2,8 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+    <key>CFBundleDevelopmentRegion</key>
+    <string>en</string>
     <key>CFBundleName</key>
     <string>JPEGdrop</string>
     <key>CFBundleDisplayName</key>
@@ -25,7 +27,7 @@
     <array>
         <dict>
             <key>CFBundleTypeName</key>
-            <string>Bilder und Ordner</string>
+            <string>Images and Folders</string>
             <key>CFBundleTypeRole</key>
             <string>Viewer</string>
             <key>LSItemContentTypes</key>
@@ -61,6 +63,6 @@
     <!-- Damit ⌘, die Settings-Show-Action triggert (wir hängen sie selbst
          ins Menü, das hier ist nur ein Hint für Cocoa). -->
     <key>NSHumanReadableCopyright</key>
-    <string>JPEGdrop — local-first Bildkompression ohne Metadaten.</string>
+    <string>JPEGdrop — local image compression without metadata.</string>
 </dict>
 </plist>

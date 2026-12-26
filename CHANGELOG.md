@@ -1,5 +1,19 @@
 # Changelog
 
+## 2.13.2 — 2026-12-26
+
+- Use German when it is the first preferred language in macOS and English otherwise.
+  Restart JPEGdrop to change languages. The CLI accepts both German and English preset names.
+- Warn when a TIFF readable by Pillow needs the 8-bit decoder for 10-bit AVIF export.
+- Keep Finder tags bound to the file being decoded and report tag-read errors in previews.
+- Reconstruct JPEG streams containing restart-marker fill bytes, cap source buffers used
+  by native codecs, and report uniform result fields when an output is too large.
+- Publish native codec files inside the app bundle without overwriting link targets.
+  Build the bundled JPEG XL codec from freshly extracted, verified sources.
+- Preserve fine color gradients in 10-bit AVIF exports by reading RGB and RGBA
+  source data through Core Image and keeping 16-bit precision when resizing
+  and processing transparency.
+
 ## 2.13.0 — 2026-12-15
 
 - Copy Finder tags to output files when enabled in Settings, profiles or the CLI.

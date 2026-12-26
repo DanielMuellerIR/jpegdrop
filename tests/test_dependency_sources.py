@@ -51,6 +51,75 @@ class DependencySourceTests(unittest.TestCase):
             self.assertFalse(output.exists())
             self.assertFalse(list(root.glob('.jpegdrop-sources-*')))
 
+    def test_avif_embed_replaces_symlink_files_without_following_them(self):
+        from tools import build_avif
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            cache = root / "cache"
+            cache.mkdir()
+            bundle = root / "Example.app"
+            frameworks = bundle / "Contents/Frameworks"
+            frameworks.mkdir(parents=True)
+            licenses = bundle / "Contents/Resources/Licenses"
+            licenses.mkdir(parents=True)
+            outside = root / "outside"
+            outside.write_bytes(b"untouched")
+
+            for location, names in ((frameworks, (build_avif.LIBRARY,)), (licenses, build_avif.LICENSES.values())):
+                for name in names:
+                    (cache / name).write_bytes(b"build artifact")
+                    (location / name).symlink_to(outside)
+
+            with patch.object(build_avif, "CACHE", cache):
+                build_avif.embed(bundle)
+            self.assertEqual(outside.read_bytes(), b"untouched")
+            self.assertEqual((frameworks / build_avif.LIBRARY).read_bytes(), b"build artifact")
+            self.assertFalse((frameworks / build_avif.LIBRARY).is_symlink())
+            self.assertFalse(any(file.is_symlink() for file in licenses.iterdir()))
+
+    def test_avif_embed_rejects_directory_outside_bundle(self):
+        from tools import build_avif
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            outside = root / "outside"
+            outside.mkdir()
+            bundle = root / "Example.app"
+            contents = bundle / "Contents"
+            contents.mkdir(parents=True)
+            (contents / "Frameworks").symlink_to(outside, target_is_directory=True)
+
+            with self.assertRaisesRegex(ValueError, "außerhalb des Bundles"):
+                build_avif.embed(bundle)
+            self.assertFalse(list(outside.iterdir()))
+
+    def test_jxl_bundle_sources_do_not_reuse_the_development_tree(self):
+        from tools import build_jxl
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            downloads = root / "downloads"
+            downloads.mkdir()
+            workspace = root / "bundle-build"
+            workspace.mkdir()
+            package = build_jxl.Source("example/libjxl", "refs/tags/v1", "")
+            archive_path = downloads / f"{package.directory}.tar.gz"
+            expected = b"verified source"
+            with tarfile.open(archive_path, "w:gz") as archive:
+                item = tarfile.TarInfo(f"{package.directory}/code.cc")
+                item.size = len(expected)
+                archive.addfile(item, io.BytesIO(expected))
+            package = package._replace(sha256=build_jxl.sha256(archive_path))
+
+            with patch.object(build_jxl, "CACHE", root), patch.object(build_jxl, "LIBJXL", package), patch.object(build_jxl, "DEPENDENCIES", ()):
+                development_source = build_jxl.prepare_sources()
+                (development_source / "code.cc").write_bytes(b"local edit")
+                bundle_source = build_jxl.prepare_sources(workspace)
+
+            self.assertEqual((bundle_source / "code.cc").read_bytes(), expected)
+            self.assertEqual((development_source / "code.cc").read_bytes(), b"local edit")
+
 
 if __name__ == '__main__':
     unittest.main()

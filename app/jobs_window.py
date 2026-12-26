@@ -5,21 +5,22 @@ import objc
 import AppKit as A
 import Foundation as F
 
+from app.i18n import tr
 from app.jobs import STATE_LABELS
 import jpegdrop
 
 
 def result_state(result: dict) -> str:
-    return {"ok": "Erzeugt", "warning": "Mit Warnung", "error": "Fehler",
-            "unconfirmed": "Ausgabe unbestätigt", "cancelled": "Abgebrochen",
-            "skipped": "Übersprungen"}.get(result.get("status"), "Unbekannt")
+    return {"ok": tr("Erzeugt"), "warning": tr("Mit Warnung"), "error": tr("Fehler"),
+            "unconfirmed": tr("Ausgabe unbestätigt"), "cancelled": tr("Abgebrochen"),
+            "skipped": tr("Übersprungen")}.get(result.get("status"), tr("Unbekannt"))
 
 
 def result_detail(result: dict) -> str:
     if result.get("status") == "skipped":
         return result["skip_reason"]
     if result.get("status") == "cancelled":
-        return "Nicht fertig verarbeitet; keine neue Ausgabe."
+        return tr("Nicht fertig verarbeitet; keine neue Ausgabe.")
     if result.get("error"):
         return result["error"]
     warnings = " ".join(w["message"] for w in result.get("warnings", []))
@@ -31,7 +32,7 @@ def result_detail(result: dict) -> str:
             dimensions = f"{result['source_width']} × {result['source_height']} → {dimensions}"
         detail = f"{dimensions} · {detail}"
         if result.get("alpha_preserved"):
-            detail += " · Transparenz erhalten"
+            detail += tr(" · Transparenz erhalten")
     if result.get("target_bytes") and result.get("size_limit_met"):
         detail += f" · ≤ {result['target_bytes']} B · {jpegdrop.quality_label(result['codec'], result['preset'], result['quality'])}"
     return detail
@@ -90,26 +91,26 @@ class JobsWindowController(F.NSObject):
             A.NSMakeRect(0, 0, 800, 640),
             A.NSWindowStyleMaskTitled | A.NSWindowStyleMaskClosable | A.NSWindowStyleMaskResizable,
             A.NSBackingStoreBuffered, False)
-        win.setTitle_("JPEGdrop Aufträge")
+        win.setTitle_(tr("JPEGdrop Aufträge"))
         win.setReleasedWhenClosed_(False)
         win.setContentMinSize_(A.NSMakeSize(720, 560))
         stack = A.NSStackView.alloc().init()
         stack.setOrientation_(A.NSUserInterfaceLayoutOrientationVertical)
         stack.setAlignment_(A.NSLayoutAttributeLeading)
         stack.setSpacing_(12)
-        self._summary = A.NSTextField.labelWithString_("Noch keine Aufträge. Bilder auf das Dock-Icon ziehen.")
+        self._summary = A.NSTextField.labelWithString_(tr("Noch keine Aufträge. Bilder auf das Dock-Icon ziehen."))
         stack.addArrangedSubview_(self._summary)
         self._job_table, jobs_scroll = self._table([
-            ("title", "Auftrag", 260), ("format", "Format", 125),
-            ("state", "Status", 180), ("progress", "Bilder", 110)])
+            ("title", tr("Auftrag"), 185), ("format", "Format", 210),
+            ("state", "Status", 180), ("progress", tr("Bilder"), 110)])
         jobs_scroll.heightAnchor().constraintEqualToConstant_(150).setActive_(True)
         stack.addArrangedSubview_(jobs_scroll)
-        self._progress = A.NSTextField.labelWithString_("Keine Auswahl")
+        self._progress = A.NSTextField.labelWithString_(tr("Keine Auswahl"))
         self._progress.setLineBreakMode_(A.NSLineBreakByTruncatingTail)
         stack.addArrangedSubview_(self._progress)
         self._result_table, results_scroll = self._table([
-            ("source", "Quelldatei", 240), ("state", "Ergebnis", 120),
-            ("detail", "Ausgabe / Grund", 380)])
+            ("source", tr("Quelldatei"), 240), ("state", tr("Ergebnis"), 120),
+            ("detail", tr("Ausgabe / Grund"), 380)])
         results_scroll.heightAnchor().constraintGreaterThanOrEqualToConstant_(140).setActive_(True)
         stack.addArrangedSubview_(results_scroll)
         detail_scroll = A.NSScrollView.alloc().init()
@@ -129,8 +130,8 @@ class JobsWindowController(F.NSObject):
         buttons = A.NSStackView.alloc().init()
         buttons.setOrientation_(A.NSUserInterfaceLayoutOrientationHorizontal)
         buttons.setSpacing_(12)
-        self._cancel = A.NSButton.buttonWithTitle_target_action_("Auftrag abbrechen", self, "cancel:")
-        self._reveal = A.NSButton.buttonWithTitle_target_action_("Erzeugte Dateien im Finder", self, "reveal:")
+        self._cancel = A.NSButton.buttonWithTitle_target_action_(tr("Auftrag abbrechen"), self, "cancel:")
+        self._reveal = A.NSButton.buttonWithTitle_target_action_(tr("Erzeugte Dateien im Finder"), self, "reveal:")
         buttons.addArrangedSubview_(self._cancel)
         buttons.addArrangedSubview_(self._reveal)
         stack.addArrangedSubview_(buttons)
@@ -161,8 +162,8 @@ class JobsWindowController(F.NSObject):
         self._jobs = jobs
         active = sum(j.active for j in jobs)
         waiting = sum(j.state == "queued" for j in jobs)
-        self._summary.setStringValue_(f"{active} aktive Aufträge · {waiting} wartend · {len(jobs)} in dieser Sitzung"
-                                      if jobs else "Noch keine Aufträge. Bilder auf das Dock-Icon ziehen.")
+        self._summary.setStringValue_(tr("Aktiv: {0} · Wartend: {1} · In dieser Sitzung: {2}", active, waiting, len(jobs))
+                                      if jobs else tr("Noch keine Aufträge. Bilder auf das Dock-Icon ziehen."))
         self._job_table.reloadData()
         if not any(j.id == self._selected_id for j in jobs):
             self._selected_id = jobs[-1].id if jobs else None
@@ -179,10 +180,10 @@ class JobsWindowController(F.NSObject):
         self._updating = True
         self._result_table.reloadData()
         if job is not None:
-            text = ("Ordner und Dateien werden eingelesen …" if job.state == "scanning" else
-                    f"{STATE_LABELS[job.state]} · Bilder verarbeitet: {job.completed} / {len(job.paths)}")
+            text = (tr("Ordner und Dateien werden eingelesen …") if job.state == "scanning" else
+                    tr("{0} · Bilder verarbeitet: {1} / {2}", STATE_LABELS[job.state], job.completed, len(job.paths)))
             if job.skipped:
-                text += f" · {len(job.skipped)} übersprungen"
+                text += tr(" · {0} übersprungen", len(job.skipped))
             if job.current:
                 text += f" · {Path(job.current).name}"
             if job.optimization:
@@ -193,7 +194,7 @@ class JobsWindowController(F.NSObject):
                 row = min(max(row, 0), len(job.all_results) - 1)
                 self._result_table.selectRowIndexes_byExtendingSelection_(F.NSIndexSet.indexSetWithIndex_(row), False)
         else:
-            self._progress.setStringValue_("Keine Auswahl")
+            self._progress.setStringValue_(tr("Keine Auswahl"))
         self._cancel.setEnabled_(bool(job and job.active and not job.cancel_requested))
         # Aufträge können ein nicht erreichbares Zielvolume betreffen.
         # Die regelmäßige Aktualisierung darf dort keine Dateiabfrage starten.
@@ -205,17 +206,17 @@ class JobsWindowController(F.NSObject):
     def _refresh_detail(self):
         job = self.selected_job()
         row = self._result_table.selectedRow()
-        text = "Ein Ergebnis auswählen, um vollständige Pfade und Meldungen zu sehen."
+        text = tr("Ein Ergebnis auswählen, um vollständige Pfade und Meldungen zu sehen.")
         if job and 0 <= row < len(job.all_results):
             result = job.all_results[row]
-            text = f"Quelle: {result['source']}\n"
+            text = tr("Quelle: {0}\n", result['source'])
             if result.get("target"):
-                text += f"Ausgabe: {result['target']}\n"
+                text += tr("Ausgabe: {0}\n", result['target'])
             text += result_detail(result)
         if job and job.problem:
-            text += f"\nAuftrag: {job.problem}"
+            text += tr("\nAuftrag: {0}", job.problem)
         if job:
-            text = f"Profil: {job.profile_name or 'Benutzerdefiniert'}\n" + text
+            text = tr("Profil: {0}\n", job.profile_name or tr("Benutzerdefiniert")) + text
         self._detail.setString_(text)
 
     def numberOfRowsInTableView_(self, table):
@@ -228,7 +229,8 @@ class JobsWindowController(F.NSObject):
         key = str(column.identifier())
         if table == self._job_table:
             job = self._jobs[row]
-            return {"title": job.title, "format": f"{job.codec.upper()} · {job.preset}",
+            codec = jpegdrop.CODECS[job.codec]
+            return {"title": job.title, "format": f"{codec.label} · {jpegdrop.get_preset(codec, job.preset).label}",
                     "state": STATE_LABELS[job.state],
                     "progress": "…" if job.state == "scanning" else f"{job.completed} / {len(job.paths)}"}[key]
         result = self.selected_job().all_results[row]

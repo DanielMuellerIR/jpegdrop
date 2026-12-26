@@ -5,6 +5,7 @@ import objc
 import AppKit as A
 from Foundation import NSObject
 
+from app.i18n import tr
 from app.profiles import ProfileStore, OPTION_KEYS, apply_profile, profile_summary
 
 
@@ -33,45 +34,45 @@ class ProfilesWindowController(NSObject):
         window = A.NSWindow.alloc().initWithContentRect_styleMask_backing_defer_(
             A.NSMakeRect(0, 0, 560, 400), A.NSWindowStyleMaskTitled | A.NSWindowStyleMaskClosable,
             A.NSBackingStoreBuffered, False)
-        window.setTitle_("JPEGdrop Profile")
+        window.setTitle_(tr("JPEGdrop Profile"))
         window.setReleasedWhenClosed_(False)
         table = A.NSTableView.alloc().initWithFrame_(A.NSMakeRect(0, 0, 520, 170))
         column = A.NSTableColumn.alloc().initWithIdentifier_("name")
-        column.setTitle_("Gespeicherte Profile"); column.setWidth_(515)
+        column.setTitle_(tr("Gespeicherte Profile")); column.setWidth_(515)
         column.setEditable_(False)
         column.dataCell().setLineBreakMode_(A.NSLineBreakByTruncatingTail)
         table.addTableColumn_(column)
         table.setColumnAutoresizingStyle_(A.NSTableViewLastColumnOnlyAutoresizingStyle)
         table.setRowHeight_(28); table.setAllowsMultipleSelection_(False)
         table.setDataSource_(self); table.setDelegate_(self)
-        table.setAccessibilityLabel_("Gespeicherte Profile")
+        table.setAccessibilityLabel_(tr("Gespeicherte Profile"))
         scroll = A.NSScrollView.alloc().initWithFrame_(A.NSMakeRect(0, 0, 520, 180))
         scroll.setHasVerticalScroller_(True); scroll.setBorderType_(A.NSBezelBorder)
         scroll.setDocumentView_(table)
         scroll.heightAnchor().constraintEqualToConstant_(180).setActive_(True)
-        detail = A.NSTextField.wrappingLabelWithString_("Bitte ein Profil auswählen.")
+        detail = A.NSTextField.wrappingLabelWithString_(tr("Bitte ein Profil auswählen."))
         detail.setPreferredMaxLayoutWidth_(520)
         detail.heightAnchor().constraintEqualToConstant_(80).setActive_(True)
         detail.setMaximumNumberOfLines_(4)
         detail.setLineBreakMode_(A.NSLineBreakByTruncatingTail)
         detail.setTextColor_(A.NSColor.secondaryLabelColor())
         name = A.NSTextField.alloc().initWithFrame_(A.NSMakeRect(0, 0, 380, 24))
-        name.setAccessibilityLabel_("Profilname")
+        name.setAccessibilityLabel_(tr("Profilname"))
         name.widthAnchor().constraintEqualToConstant_(390).setActive_(True)
         name_row = A.NSStackView.stackViewWithViews_([A.NSTextField.labelWithString_("Name:"), name])
         name_row.setSpacing_(10)
         rows = []
-        for choices in ((("Neu aus Formular", "create:"), ("Umbenennen", "rename:"),
-                          ("Aus Formular aktualisieren", "update:")),
-                         (("Im Formular anwenden", "apply:"), ("Löschen…", "delete:"),
-                          ("Neu laden", "reload:"), ("Schließen", "close:"))):
+        for choices in (((tr("Neu aus Formular"), "create:"), (tr("Umbenennen"), "rename:"),
+                          (tr("Aus Formular aktualisieren"), "update:")),
+                         ((tr("Im Formular anwenden"), "apply:"), (tr("Löschen…"), "delete:"),
+                          (tr("Neu laden"), "reload:"), (tr("Schließen"), "close:"))):
             buttons = [A.NSButton.buttonWithTitle_target_action_(title, self, action) for title, action in choices]
             self._buttons.extend(buttons)
             row = A.NSStackView.stackViewWithViews_(buttons); row.setSpacing_(10); rows.append(row)
         info = A.NSTextField.wrappingLabelWithString_(
-            "Neu und Aktualisieren übernehmen die Bild- und Ablagewerte aus dem offenen Formular. "
+            tr("Neu und Aktualisieren übernehmen die Bild- und Ablagewerte aus dem offenen Formular. "
             "Profiländerungen werden sofort gespeichert. Anwenden ändert nur das Formular; "
-            "erst dessen Speichern macht die Auswahl für neue Drops aktiv.")
+            "erst dessen Speichern macht die Auswahl für neue Drops aktiv."))
         info.setFont_(A.NSFont.systemFontOfSize_(A.NSFont.smallSystemFontSize()))
         info.setTextColor_(A.NSColor.secondaryLabelColor()); info.setPreferredMaxLayoutWidth_(520)
         error = A.NSTextField.wrappingLabelWithString_("")
@@ -87,6 +88,9 @@ class ProfilesWindowController(NSObject):
                                        (content.topAnchor(), cv.topAnchor(), 20),
                                        (content.bottomAnchor(), cv.bottomAnchor(), -20)):
             anchor.constraintEqualToAnchor_constant_(target, amount).setActive_(True)
+        # Umbruchbreite und tatsächliche Formularbreite müssen übereinstimmen,
+        # sonst fehlt bei kurzen Button-Titeln die letzte Zeile des Hinweises.
+        content.widthAnchor().constraintGreaterThanOrEqualToConstant_(520).setActive_(True)
         for view in (scroll, detail, info, error):
             view.widthAnchor().constraintEqualToAnchor_(content.widthAnchor()).setActive_(True)
         self._window, self._table, self._name, self._detail, self._error = window, table, name, detail, error
@@ -99,12 +103,12 @@ class ProfilesWindowController(NSObject):
         return len(self._profiles)
 
     def tableView_objectValueForTableColumn_row_(self, table, column, row):
-        return self._profiles[row].name if 0 <= row < len(self._profiles) else ""
+        return self._profiles[row].display_name if 0 <= row < len(self._profiles) else ""
 
     def tableViewSelectionDidChange_(self, notification):
         selected = self._selected()
-        self._name.setStringValue_(selected.name if selected else "")
-        self._detail.setStringValue_(profile_summary(selected) if selected else "Bitte ein Profil auswählen.")
+        self._name.setStringValue_(selected.display_name if selected else "")
+        self._detail.setStringValue_(profile_summary(selected) if selected else tr("Bitte ein Profil auswählen."))
         self._detail.setToolTip_(profile_summary(selected) if selected else "")
         for index in (1, 2, 3, 4):
             self._buttons[index].setEnabled_(selected is not None)
@@ -150,20 +154,20 @@ class ProfilesWindowController(NSObject):
 
     def rename_(self, sender):
         selected = self._selected()
-        if selected:
+        if selected and self._name.stringValue() != selected.display_name:
             self._perform(lambda: ProfileStore().update(selected.id, name=self._name.stringValue(), expected=selected))
 
     @objc.python_method
     def _confirm(self, title, detail, button):
         alert = A.NSAlert.alloc().init()
         alert.setMessageText_(title); alert.setInformativeText_(detail)
-        alert.addButtonWithTitle_("Abbrechen"); alert.addButtonWithTitle_(button)
+        alert.addButtonWithTitle_(tr("Abbrechen")); alert.addButtonWithTitle_(button)
         return alert.runModal() == A.NSAlertSecondButtonReturn
 
     def update_(self, sender):
         selected = self._selected()
-        if selected and self._confirm(f'Profil „{selected.name}“ aktualisieren?',
-                "Die gespeicherten Bild- und Ablageoptionen werden durch die aktuellen Formularwerte ersetzt.", "Aktualisieren"):
+        if selected and self._confirm(tr("Profil „{0}“ aktualisieren?", selected.display_name),
+                tr("Die gespeicherten Bild- und Ablageoptionen werden durch die aktuellen Formularwerte ersetzt."), tr("Aktualisieren")):
             def update():
                 values = self.owner._form_settings()
                 return ProfileStore().update(selected.id, options={key: values[key] for key in OPTION_KEYS}, expected=selected)
@@ -171,8 +175,8 @@ class ProfilesWindowController(NSObject):
 
     def delete_(self, sender):
         selected = self._selected()
-        if selected and self._confirm(f'Profil „{selected.name}“ löschen?',
-                "Bilder, aktuelle Bildoptionen und bereits eingereihte Aufträge bleiben erhalten.", "Löschen"):
+        if selected and self._confirm(tr("Profil „{0}“ löschen?", selected.display_name),
+                tr("Bilder, aktuelle Bildoptionen und bereits eingereihte Aufträge bleiben erhalten."), tr("Löschen")):
             self._perform(lambda: ProfileStore().delete(selected.id, expected=selected))
 
     def apply_(self, sender):
@@ -181,7 +185,7 @@ class ProfilesWindowController(NSObject):
             def apply():
                 current = next((p for p in ProfileStore().list() if p.id == selected.id), None)
                 if current != selected:
-                    raise ValueError("Das Profil wurde inzwischen geändert; bitte neu laden.")
+                    raise ValueError(tr("Das Profil wurde inzwischen geändert; bitte neu laden."))
                 self.owner._set_image_settings(apply_profile({}, current))
                 return current
             self._perform(apply)
