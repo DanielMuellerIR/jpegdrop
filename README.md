@@ -19,7 +19,7 @@ The default is **JPEG · High** (quality 85). JPEGdrop builds for Apple Silicon 
 12.0 as its minimum; release tests have run on macOS 26.7.3. Execution on macOS
 12 has not yet been verified. See the release notes for the tested systems.
 
-![JPEGdrop settings](assets/settings.png)
+<img src="assets/settings-en.png" width="548" alt="JPEGdrop Settings showing the Website Photos profile with WebP output and a 2,000-pixel limit on the longer edge">
 
 ## Files and image handling
 
