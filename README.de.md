@@ -2,7 +2,9 @@
 
 **🌐 Sprache / Language:** [English](README.md) · [Deutsch](README.de.md)
 
-JPEGdrop erzeugt aus Bildern auf seinem macOS-Dock-Icon kleinere, metadatenfreie JPEG-, PNG-, AVIF-, HEIC-, JPEG-XL- oder WebP-Kopien, standardmäßig neben den Originalen.
+Bilder auf das JPEGdrop-Symbol im Dock ziehen, um JPEG-, PNG-, AVIF-, HEIC-,
+JPEG-XL- oder WebP-Kopien ohne eingebettete EXIF-, GPS- oder ICC-Daten zu
+erstellen. Standardmäßig liegt jede Kopie neben ihrer Quelle.
 
 ## Installieren und verwenden
 
@@ -25,7 +27,8 @@ auf macOS 12 ist noch nicht belegt. Getestete Systeme stehen in den Release Note
 
 ## Dateien und Bildverarbeitung
 
-Originale werden weder verändert noch überschrieben. Die Kopien liegen daneben:
+Die Originale bleiben erhalten. Bei der Standardablage entstehen die
+Dateinamen aus der folgenden Tabelle.
 
 | Quelle | JPEG-Ausgabe |
 |---|---|
@@ -74,11 +77,11 @@ die Qualität an die längere Kante des vorbereiteten Bildes an, nach optionaler
 PNG bietet verlustfreie Kodierung oder eine reduzierte Palette mit 256 Farben.
 „Verlustfrei“ beschreibt die PNG- oder WebP-Kodierung nach den gewählten Farb-,
 Transparenz- und Größenoptionen; diese Vorbereitung kann die Quellpixel ändern.
-WebP bietet ein echtes verlustfreies Preset, das alle vorbereiteten Pixel auch
-in transparenten Bereichen erhält. Das PNG-Preset mit 256 Farben kann Farb-
+Verlustfreies WebP erhält auch die vorbereiteten Pixel in transparenten Bereichen. Das PNG-Preset mit 256 Farben kann Farb-
 und Alphastufen reduzieren.
 Auch das höchste JPEG-Preset arbeitet verlustbehaftet. Schon optimierte Bilder
-können größer werden; Dateigrößen und Warnungen werden entsprechend angezeigt.
+können nach der Konvertierung größer sein. Die Auftragsliste zeigt die
+Dateigröße der Ausgabe.
 
 Der Export als 10-Bit-AVIF und die JPEG-Rekonstruktion unterstützen
 Quelldateien bis 256 MiB. Falls Core Image ein von Pillow
@@ -223,8 +226,9 @@ bis zu 20 Aufträge können laufen oder warten. Jeder Auftrag behält die beim
 Drop gewählten Einstellungen. Ungeeignete Dateien gemischter Drops erscheinen
 als übersprungen.
 
-**Auftrag abbrechen** beendet einen Auftrag. JPEGdrop gibt jedem Bild 30 Sekunden
-für das Veröffentlichen und Aufräumen. Nur fertige Kopien erhalten den Zielnamen.
+**Auftrag abbrechen** fordert den Abbruch an. Im normalen Betrieb startet
+JPEGdrop beim Veröffentlichen jedes kodierten Bildes ein Zeitlimit von
+30 Sekunden. Nur fertige Kopien erhalten den Zielnamen.
 Temporäre Dateien, die sich nicht entfernen lassen, meldet die App. Der Zielordner
 muss Hardlinks oder eine atomare Umbenennung mit Schutz bestehender Dateien unterstützen.
 **Erzeugte Dateien im Finder** wählt vorhandene Ausgaben des gewählten Auftrags aus,
@@ -239,7 +243,8 @@ Aufträge früher aus der Liste; der letzte Auftrag bleibt vollständig.
 **Nach Updates suchen…** prüft auf signierte Sparkle-Updates. Automatische
 Prüfungen lassen sich in den Einstellungen ausschalten. Die Installation
 erfordert eine Bestätigung und wartet auf aktive Konvertierungen. Während
-einer anstehenden Installation sind neue Drops gesperrt.
+einer anstehenden Installation sind neue Drops gesperrt. Fehlt das Update-
+Menü in der installierten Version, das aktuelle DMG einmal manuell installieren.
 
 Bilder werden lokal verarbeitet und nie hochgeladen. Update-Anfragen gehen an
 GitHub Pages/Releases; die Übermittlung eines Systemprofils ist ausgeschaltet.
@@ -250,7 +255,9 @@ Weitere Angaben stehen in den [Datenschutzhinweisen](docs/privacy.md) und im
 
 ## CLI
 
-Aus einem Quellcheckout mit installierten Abhängigkeiten:
+Für die Kommandozeile aus dem Quellcode die Pakete aus `requirements.txt`
+in der Python-Umgebung installieren. Für 10-Bit-AVIF oder JPEG XL zusätzlich
+die nativen Bibliotheken gemäß [Release-Anleitung](docs/release.md) bauen.
 
 ```sh
 .venv/bin/python jpegdrop.py --codec avif --preset mittel foto.heic
@@ -300,7 +307,8 @@ gewählte Transparenz; explizites `--preserve-alpha` mit JPEG ist ein Fehler.
 opaken sRGB-Hintergrund.
 `--suffix` ändert das Standardsuffix `-klein` bei Quellen, die schon im Ziel-Codec
 vorliegen. `-q/--quality` bleibt für JPEG mit fester Qualität verfügbar.
-Der Exit-Status ist die Anzahl Fehler, begrenzt auf 125; null bedeutet Erfolg.
+Ein Konvertierungslauf gibt die Anzahl der Fehler zurück, höchstens 125.
+Bei ungültigen Argumenten lautet der Exit-Status 2.
 
 `--target-size 0` deaktiviert ein gespeichertes Größenlimit, `--no-target-resize`
 verhindert zusätzliches Verkleinern. B/KB/MB verwenden 1/1000/1000000 Byte;
@@ -311,8 +319,6 @@ Für große Dateilisten nimmt `--input-plan plan.json` ein JSON-Array aus Objekt
 mit absolutem `source` und absolutem oder null gesetztem `output_directory` an.
 Es ersetzt Positionsargumente, Rekursion und Ablageflags; Bildoptionen gelten
 weiterhin. Ein Plan ist auf 10.000 Dateien und 32 MiB begrenzt.
-
-Versionen ohne Update-Menü benötigen einmalig die manuelle Installation des aktuellen DMGs.
 
 ## Bauen und prüfen
 
@@ -326,8 +332,8 @@ bash -n build.sh install.sh release.sh release-utils.sh
 ```
 
 `build.sh` erzeugt ein eigenständiges Bundle im Checkout. Bei passender
-Konfiguration signiert es mit Developer ID und notarisiert; andernfalls entsteht
-ein Entwicklungsbuild. `install.sh` ersetzt eine Installation nur mit gültigem
+Konfiguration versucht es, mit Developer ID zu signieren und zu
+notarisieren. Ein erfolgreicher Build allein belegt keine Notarisierung. `install.sh` ersetzt eine Installation nur mit gültigem
 Notary-Ticket. `release.sh` benötigt einen sauberen Quellcommit und erzeugt ein
 signiertes, notarisiertes DMG samt SHA256-Datei, ohne die App zu installieren.
 Details stehen in der [Release-Anleitung](docs/release.md).

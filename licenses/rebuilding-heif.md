@@ -2,9 +2,9 @@
 
 JPEGdrop loads libheif and libde265 dynamically through pi-heif. Their sources
 and the pi-heif build recipe are provided in each release's dependency source
-archive. Exact upstream versions and hashes are listed in `licenses/sources.json`.
+archive. Exact upstream versions and hashes are listed in [sources.json](sources.json).
 
-For a normal source build, install Python 3.14, Xcode Command Line Tools and
+For a normal source build, install Python 3.14, CMake and the Xcode Command Line Tools, then
 run `./build.sh`. The default build installs the pinned, unmodified pi-heif wheel.
 
 To use a modified library, work on a copy of the app outside `/Applications`.

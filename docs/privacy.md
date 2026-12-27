@@ -4,7 +4,9 @@ JPEGdrop converts images locally. It does not upload images, filenames,
 conversion results or settings. It has no analytics or crash-reporting service.
 Image copies omit embedded EXIF/GPS/ICC data after orientation and color
 conversion. Filenames, filesystem timestamps and visible image contents are
-not anonymized.
+not anonymized. The optional **Preserve Finder tags** setting copies tag names
+to the output. Tags can contain personal information. The setting is off by
+default.
 
 Image options and chosen output paths are stored in
 `~/Library/Application Support/JPEGdrop/settings.json`. Update preferences are
@@ -43,7 +45,9 @@ JPEGdrop verarbeitet Bilder lokal. Bilder, Dateinamen, Ergebnisse und
 Einstellungen werden nicht hochgeladen. Es gibt keine Analyse- oder
 Absturzmeldedienste. Eingebettete EXIF-/GPS-/ICC-Daten werden nach der
 Orientierungs- und Farbumrechnung entfernt. Dateinamen, Dateisystem-Zeitstempel
-und sichtbare Bildinhalte werden nicht anonymisiert.
+und sichtbare Bildinhalte werden nicht anonymisiert. **Finder-Tags erhalten**
+übernimmt auf Wunsch die Tag-Namen in die Ausgabe. Tags können persönliche
+Angaben enthalten. Die Option ist standardmäßig ausgeschaltet.
 
 Bildoptionen und gewählte Ausgabepfade liegen in
 `~/Library/Application Support/JPEGdrop/settings.json`, Update-Einstellungen

@@ -2,7 +2,9 @@
 
 **🌐 Sprache / Language:** [English](README.md) · [Deutsch](README.de.md)
 
-JPEGdrop converts images dropped onto its macOS Dock icon into smaller, metadata-free JPEG, PNG, AVIF, HEIC, JPEG XL or WebP copies, by default beside the originals.
+Drop images on the JPEGdrop Dock icon to make JPEG, PNG, AVIF, HEIC,
+JPEG XL or WebP copies without embedded EXIF, GPS or ICC data. By default,
+JPEGdrop writes each copy beside its source.
 
 ## Install and use
 
@@ -23,7 +25,8 @@ The default is **JPEG · High** (quality 85). JPEGdrop builds for Apple Silicon 
 
 ## Files and image handling
 
-Originals are never changed or overwritten. Copies are saved next to them:
+With the default output location, JPEGdrop creates filenames as shown below.
+The original files stay in place.
 
 | Source | JPEG output |
 |---|---|
@@ -70,11 +73,10 @@ JPEG, AVIF, HEIC and WebP offer six fixed quality levels and **auto**, which ada
 quality to the prepared image's longer edge, after optional resizing.
 PNG offers lossless encoding or a reduced 256-color palette. “Lossless” describes
 PNG or WebP encoding after the selected color, transparency and size options;
-those preparation steps may change source pixels. WebP also has a true lossless
-preset that preserves all prepared pixels, including transparent ones. The
+those preparation steps may change source pixels. Lossless WebP preserves the prepared pixels, including transparent ones. The
 256-color PNG preset can reduce both color and alpha levels. The highest JPEG preset still uses
-lossy encoding. An already optimized image may become larger; sizes and warnings
-are reported honestly.
+lossy encoding. A copy can be larger than an already optimized source. The
+job list shows the resulting size.
 
 10-bit AVIF exports and JPEG reconstruction accept source files up to 256 MiB. If Core Image cannot decode a TIFF that Pillow can read, JPEGdrop
 uses the available 8-bit color data and displays a warning.
@@ -200,8 +202,8 @@ warnings and errors. Drops are processed serially, with up to 20 active or
 queued jobs. Each job keeps the settings selected when it was submitted.
 Unsupported files in a mixed drop are listed as skipped.
 
-**Cancel Job** cancels a job. JPEGdrop gives each image 30 seconds to
-publish its encoded file and clean up its temporary output. It publishes only
+**Cancel Job** requests cancellation. During normal conversion, JPEGdrop
+starts a 30-second timeout when publication of an encoded image begins. It publishes only
 complete copies and reports temporary files it could not remove. The target
 folder must support hard links or an atomic rename that protects existing files.
 **Show Outputs in Finder** selects the existing outputs of the chosen job,
@@ -216,6 +218,8 @@ jobs earlier; the latest job remains complete.
 **Check for Updates…** checks for signed Sparkle updates. Automatic checks can
 be disabled in Settings. Installation requires confirmation and waits for active
 conversion work; new drops are blocked while an installation is pending.
+If your installed version lacks the update menu, install the current DMG
+once by hand.
 
 Images are processed locally and are never uploaded. Update requests contact
 GitHub Pages/Releases; system profile submission is disabled. **Privacy…**
@@ -226,7 +230,9 @@ Read [privacy details](docs/privacy.md), the publisher's
 
 ## CLI
 
-From a source checkout with the dependencies installed:
+From a source checkout, install the pinned packages in `requirements.txt`
+in your Python environment. For 10-bit AVIF or JPEG XL, also build the native
+codec libraries as described in the [release guide](docs/release.md).
 
 ```sh
 .venv/bin/python jpegdrop.py --codec avif --preset medium photo.heic
@@ -273,8 +279,8 @@ explicit `--preserve-alpha` with JPEG is an error.
 `--max-edge 0` disables a saved size limit. `--flatten-alpha` overrides saved
 alpha preservation, and `--background '#123456'` sets an opaque sRGB background.
 `--suffix` changes the default `-klein` suffix for sources already in the target
-codec. `-q/--quality` retains fixed-quality JPEG compatibility. The exit status
-is the number of errors, capped at 125; zero means success.
+codec. `-q/--quality` retains fixed-quality JPEG compatibility. A conversion
+run returns the number of errors, capped at 125. Argument errors return 2.
 
 `--target-size 0` disables a saved size limit, and `--no-target-resize` disables
 additional shrinking. Size suffixes B/KB/MB use 1/1,000/1,000,000 bytes; KiB/MiB
@@ -285,8 +291,6 @@ file lists, `--input-plan plan.json` accepts a JSON array of objects with absolu
 `source` and absolute-or-null `output_directory` paths. It replaces positional
 paths, recursion and output flags; image options still apply. Plans are limited
 to 10,000 files and 32 MiB.
-
-Versions without the update menu need one manual installation of the current DMG.
 
 ## Build and test
 
@@ -300,8 +304,8 @@ bash -n build.sh install.sh release.sh release-utils.sh
 ```
 
 `build.sh` creates a self-contained bundle in the checkout. It attempts Developer
-ID signing and notarization when configured, otherwise producing a development
-build. `install.sh` requires a valid notary ticket before replacing an installation.
+ID signing and notarization when configured. A successful build alone does
+not establish notarization. `install.sh` requires a valid notary ticket before replacing an installation.
 `release.sh` requires a clean source commit and produces a signed, notarized DMG
 and SHA256 file without installing the app. See [release instructions](docs/release.md).
 
