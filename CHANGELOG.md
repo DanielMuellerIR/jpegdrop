@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.13.3 — 2026-12-28
+
+- Verify that Finder Quick Action folders still refer to the inspected package
+  before removing their files.
+- Keep output sizes visible when a successful conversion has a warning. Profiles
+  and previews show further shrinking only when the size settings allow it.
+- Report unknown CLI presets with exit status 2 and localize codec suggestions.
+- Fix the link to JPEGdrop's MIT license in the bundled license overview.
+
 ## 2.13.2 — 2026-12-26
 
 - Use German when it is the first preferred language in macOS and English otherwise.

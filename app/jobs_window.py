@@ -24,8 +24,9 @@ def result_detail(result: dict) -> str:
     if result.get("error"):
         return result["error"]
     warnings = " ".join(w["message"] for w in result.get("warnings", []))
-    detail = warnings or (f"{jpegdrop.human_size(result['out_bytes'])} · {Path(result['target']).name}"
-                          if result.get("target") else "")
+    output = (f"{jpegdrop.human_size(result['out_bytes'])} · {Path(result['target']).name}"
+              if result.get("target") and result.get("out_bytes") is not None else "")
+    detail = " · ".join(filter(None, (output, warnings)))
     if result.get("output_width"):
         dimensions = f"{result['output_width']} × {result['output_height']} px"
         if result.get("resized"):

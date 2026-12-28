@@ -29,7 +29,7 @@ class JobsWindowTests(unittest.TestCase):
             output = root / "erzeugt.jpg"; output.write_bytes(b"result")
             job = Job("1", 1, (str(root/"foto.png"), str(root/"kaputt.png")), "jpeg", "hoch", state="partial")
             good = jpegdrop.empty_result(Path(job.paths[0]), "jpeg", "hoch")
-            good.update(target=str(output), src_bytes=10, out_bytes=6, status="warning",
+            good.update(target=str(output), src_bytes=10240, out_bytes=6144, status="warning",
                         warnings=[{"code":"transparency_flattened", "message":"Transparenz entfernt"}])
             bad = jpegdrop.empty_result(Path(job.paths[1]), "jpeg", "hoch")
             bad.update(error="Ungültiges Profil", error_code="invalid_color_profile")
@@ -45,6 +45,12 @@ class JobsWindowTests(unittest.TestCase):
             self.assertEqual(controller.numberOfRowsInTableView_(controller._result_table), 2)
             self.assertFalse(controller._cancel.isEnabled())
             self.assertTrue(controller._reveal.isEnabled())
+            column = next(col for col in controller._result_table.tableColumns()
+                          if col.identifier() == "detail")
+            detail = controller.tableView_objectValueForTableColumn_row_(controller._result_table, column, 0)
+            self.assertIn("6 KB", detail)
+            self.assertIn("Transparenz entfernt", detail)
+            self.assertIn("6 KB", controller._detail.string())
             self.assertIn("Transparenz entfernt", controller._detail.string())
             self.assertIn(str(output), controller._detail.string())
             controller._result_table.selectRowIndexes_byExtendingSelection_(F.NSIndexSet.indexSetWithIndex_(1), False)

@@ -1,6 +1,30 @@
 """Englische Übersetzungen. Platzhalter werden erst nach der Sprachwahl ersetzt."""
 
+# argparse fragt seine englischen gettext-Vorlagen ab und setzt die Werte
+# anschließend selbst mit %-Formatierung ein.
+ARGPARSE = {
+    "Aufruf: ": "usage: ",
+    "Positionsargumente": "positional arguments",
+    "Optionen": "options",
+    "Diese Hilfe anzeigen und beenden": "show this help message and exit",
+    "Versionsnummer anzeigen und beenden": "show program's version number and exit",
+    "%(prog)s: Fehler: %(message)s\n": "%(prog)s: error: %(message)s\n",
+    "Argument %(argument_name)s: %(message)s": "argument %(argument_name)s: %(message)s",
+    "Unbekannte Argumente: %s": "unrecognized arguments: %s",
+    "nicht mit Argument %s kombinierbar": "not allowed with argument %s",
+    "Mehrdeutige Option %(option)s, möglich sind %(matches)s":
+        "ambiguous option: %(option)s could match %(matches)s",
+    "unerwarteter Wert %r": "ignored explicit argument %r",
+    "ein Wert fehlt": "expected one argument",
+    "ungültiger Wert für %(type)s: %(value)r": "invalid %(type)s value: %(value)r",
+    "ungültige Auswahl: %(value)r (möglich sind %(choices)s)":
+        "invalid choice: %(value)r (choose from %(choices)s)",
+    "ungültige Auswahl: %(value)r, war %(closest)r gemeint? (möglich sind %(choices)s)":
+        "invalid choice: %(value)r, maybe you meant %(closest)r? (choose from %(choices)s)",
+}
+
 ENGLISH = {
+    **ARGPARSE,
     "Maximal (q95)": "Maximum (q95)",
     "Höchste JPEG-Qualität; weiterhin verlustbehaftet, kein Archivoriginal.":
         "Highest JPEG quality. Compression is still lossy, so keep the original for archiving.",
@@ -152,6 +176,8 @@ ENGLISH = {
     "Neben der Quelle ablegen, auch bei anders gespeicherter Zielablage.":
         "Save beside the source, overriding the saved destination.",
     "PIXEL": "PIXELS",
+    "Pfade": "paths",
+    "ungültige Ganzzahl: {0!r}": "invalid int value: {0!r}",
     "Längere Kante begrenzen, niemals vergrößern; 0 = Originalgröße.":
         "Limit the longer edge without enlarging images. Use 0 for original size.",
     "Finder-Tags auf die Ausgabedatei übertragen.": "Copy Finder tags to the output file.",
@@ -489,13 +515,14 @@ ENGLISH = {
     "Profil gilt nur für diesen Vergleich und dessen Konvertierung.":
         "The profile applies only to this comparison and the resulting conversion.",
     "Originalmaße": "Original dimensions",
+    "max. {0} px": "max. {0} px",
     " · max. {0} Byte": " · max. {0} bytes",
     "Alpha erhalten": "Preserve alpha",
     "Hintergrund {0}": "Background {0}",
     "neben der Quelle": "beside the source",
     "Unterordner {0}": "subfolder {0}",
     " · weiter verkleinern bis {0} px": " · resize further to {0} px",
-    "{0} · {1} · {2}{3}{4}\n{5} · Ausgabe: {6}": "{0} · {1} · {2}{3}{4}\n{5} · Output: {6}",
+    "{0} · {1} · {2}\n{3} · Ausgabe: {4}": "{0} · {1} · {2}\n{3} · Output: {4}",
     "Vorschau wird berechnet … Quellen und Zielablage bleiben unverändert.":
         "Generating preview… Source files and the output folder remain unchanged.",
     "Ein Bild für den Vorher-/Nachher-Vergleich wählen.":

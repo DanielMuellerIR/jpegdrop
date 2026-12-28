@@ -3,15 +3,30 @@ import hashlib
 import io
 import json
 from pathlib import Path
+import re
 import tarfile
 import tempfile
 import unittest
 from unittest.mock import patch
 
+from tools.collect_licenses import collect
 from tools.package_sources import package_sources, verify_package
 
 
 class DependencySourceTests(unittest.TestCase):
+    def test_bundled_license_overview_links_to_packaged_files(self):
+        repo = Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory() as work:
+            app = Path(work) / "JPEGdrop.app"
+            collect(repo, app)
+            licenses = app / "Contents/Resources/Licenses"
+            links = re.findall(r"\]\(([^)#]+)\)", (licenses / "README.md").read_text(encoding="utf-8"))
+            self.assertIn("JPEGdrop-MIT.txt", links)
+            for link in links:
+                if "://" not in link:
+                    self.assertTrue((licenses / link).is_file(), link)
+            self.assertEqual((licenses / "JPEGdrop-MIT.txt").read_bytes(), (repo / "LICENSE").read_bytes())
+
     def test_checked_archive_and_notices_are_packaged_without_overwrite(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

@@ -14,11 +14,11 @@ import unicodedata
 import uuid
 
 import jpegdrop
-from app.english import ENGLISH
 from app.i18n import tr
 from app.input_plan import InventoryOptions
 
 WEBSITE_ID = "00000000000000000000000000000002"
+WEBSITE_CLI_ALIAS = "Website Photos"
 MAX_PROFILES = 100
 MAX_BYTES = 1024 * 1024
 LOCK_TIMEOUT = 2.0
@@ -98,20 +98,28 @@ def apply_profile(settings: dict, profile: Profile) -> dict:
     return {**settings, **profile.settings(), "profile_id": profile.id}
 
 
+def size_summary(values: dict) -> str:
+    edge = tr("max. {0} px", values["max_edge"]) if values["max_edge"] else tr("Originalmaße")
+    if not values["target_bytes"]:
+        return edge
+    limit = tr(" · max. {0} Byte", values["target_bytes"])
+    can_resize = values["allow_target_resize"] and (
+        not values["max_edge"] or values["max_edge"] > values["minimum_target_edge"]
+    )
+    resize = tr(" · weiter verkleinern bis {0} px", values["minimum_target_edge"]) if can_resize else ""
+    return edge + limit + resize
+
+
 def profile_summary(profile: Profile) -> str:
     values = profile.settings()
     codec = jpegdrop.CODECS[values["codec"]]
     preset = jpegdrop.get_preset(codec, values["preset"])
-    edge = f"max. {values['max_edge']} px" if values["max_edge"] else tr("Originalmaße")
-    limit = tr(" · max. {0} Byte", values['target_bytes']) if values["target_bytes"] else ""
     alpha = tr("Transparenz erhalten") if values["preserve_alpha"] else tr("Hintergrund {0}", values['background'])
     output = {"beside": tr("neben der Quelle"), "subfolder": tr("Unterordner {0}", values['output_subdir']),
               "directory": tr("Zielordner {0}", values['output_directory'])}[values["output_mode"]]
-    resize = (tr(" · weiter verkleinern bis {0} px", values['minimum_target_edge'])
-              if values["target_bytes"] and values["allow_target_resize"] else "")
     folders = tr("mit Unterordnern") if values["recursive"] else tr("ohne Unterordner")
     tags = tr("Finder-Tags erhalten") if values["preserve_finder_tags"] else tr("ohne Finder-Tags")
-    return f"{codec.label} · {preset.label} · {edge}{limit}{resize}\n{alpha} · {folders} · {tags}\n{output}"
+    return f"{codec.label} · {preset.label} · {size_summary(values)}\n{alpha} · {folders} · {tags}\n{output}"
 
 
 class ProfileStore:
@@ -191,11 +199,12 @@ class ProfileStore:
         for profile in profiles:
             if profile.name.casefold() == name:
                 return profile
-        # Der englische CLI-Name gilt auch nach dem Wechsel auf Deutsch.
-        if name == ENGLISH["Website-Fotos"].casefold():
-            for profile in profiles:
-                if profile.id == WEBSITE_ID and profile.name == "Website-Fotos":
-                    return profile
+        # Neben dem stabilen CLI-Namen auch die Ausgabe von --list-profiles
+        # akzeptieren. Gespeicherte Namen haben in beiden Fällen Vorrang.
+        for profile in profiles:
+            if (profile.id == WEBSITE_ID and profile.name == "Website-Fotos"
+                    and name in (WEBSITE_CLI_ALIAS.casefold(), profile.display_name.casefold())):
+                return profile
         raise ProfileError(tr("Profil nicht gefunden."))
 
     @contextmanager

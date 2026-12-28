@@ -12,7 +12,35 @@ import jpegdrop
 from app.menu_app import AppDelegate, SettingsWindowController
 from app.preview import PreviewManager
 from app.preview_window import PreviewWindowController
+from app.profiles import ProfileStore, profile_summary
 from tests.test_preview import wait_for
+
+
+@pytest.mark.parametrize("options,expected", [
+    ({"allow_target_resize": True}, "Originalmaße"),
+    ({"max_edge": 800, "target_bytes": 100000}, "max. 800 px · max. 100000 Byte"),
+    ({"target_bytes": 50000, "allow_target_resize": True, "minimum_target_edge": 200},
+     "Originalmaße · max. 50000 Byte · weiter verkleinern bis 200 px"),
+    ({"max_edge": 200, "target_bytes": 30000, "allow_target_resize": True, "minimum_target_edge": 320},
+     "max. 200 px · max. 30000 Byte"),
+    ({"max_edge": 320, "target_bytes": 30000, "allow_target_resize": True, "minimum_target_edge": 320},
+     "max. 320 px · max. 30000 Byte"),
+])
+def test_preview_and_profile_show_the_same_size_limits(tmp_path, options, expected, monkeypatch):
+    A.NSApplication.sharedApplication().setActivationPolicy_(A.NSApplicationActivationPolicyProhibited)
+    monkeypatch.setattr(jpegdrop, "SETTINGS_DIR", tmp_path)
+    profile = ProfileStore().create("Test", options)
+    preview = PreviewWindowController.alloc().init()
+    preview.manager = SimpleNamespace(request=lambda *args: 1, cancel=lambda: None)
+    preview._build()
+    try:
+        preview._source = str(tmp_path / "image.png")
+        preview._request({**jpegdrop.DEFAULT_SETTINGS, **profile.settings()})
+        line = preview._summary.stringValue().splitlines()[0]
+        assert line == profile_summary(profile).splitlines()[0]
+        assert line.endswith(" · " + expected)
+    finally:
+        preview._window.close()
 
 
 def test_form_changes_block_old_conversion_cancel_preserves_settings(tmp_path):

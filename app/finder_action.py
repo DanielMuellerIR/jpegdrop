@@ -1,6 +1,7 @@
 """Finder-Schnellaktion mit überprüfbarer Herkunft und sicherer Dateiübergabe."""
 from __future__ import annotations
 
+from contextlib import ExitStack, contextmanager
 import ctypes
 import fcntl
 import hashlib
@@ -21,10 +22,24 @@ BUNDLE_ID = "de.dm0.jpegdrop"
 RECEIPT = "Contents/jpegdrop-receipt.json"
 BASE_FILES = {"Contents/Info.plist", "Contents/document.wflow"}
 SERVICE_STRINGS = {lang: f"Contents/Resources/{lang}.lproj/ServicesMenu.strings" for lang in ("de", "en")}
+CURRENT_FILES = BASE_FILES | set(SERVICE_STRINGS.values())
+MAX_FILE_BYTES = 1024 * 1024
+DIRECTORY_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
 
 
 def _directories(files) -> set[Path]:
     return {parent for name in files for parent in Path(name).parents if parent != Path(".")}
+
+
+def _read_workflow_file(directory: int, name: str) -> bytes:
+    descriptor = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+    with os.fdopen(descriptor, "rb") as source:
+        if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+            raise ValueError()
+        data = source.read(MAX_FILE_BYTES + 1)
+        if len(data) > MAX_FILE_BYTES:
+            raise ValueError()
+        return data
 
 
 SCRIPT = '''set -eu
@@ -106,39 +121,71 @@ def rename_exclusive(source: Path, destination: Path) -> None:
         raise OSError(number, os.strerror(number), str(destination))
 
 
+def _verify_unchanged(name, parent, original, initial_directories, files, directories):
+    if files != original or directories.keys() != initial_directories.keys():
+        raise ValueError(tr("Die Schnellaktion wurde inzwischen geändert; sie bleibt erhalten."))
+    for relative, descriptor in directories.items():
+        identity = os.fstat(descriptor)
+        initial = os.fstat(initial_directories[relative])
+        entry = os.stat(relative.name if relative.parts else name,
+                        dir_fd=directories[relative.parent] if relative.parts else parent,
+                        follow_symlinks=False)
+        if not (os.path.samestat(identity, initial) and os.path.samestat(identity, entry)):
+            raise ValueError(tr("Die Schnellaktion wurde inzwischen geändert; sie bleibt erhalten."))
+
+
 class FinderAction:
     def __init__(self, services: Path | None = None):
         self.services = services if services is not None else Path.home() / "Library/Services"
         self.path = self.services / WORKFLOW_NAME
 
-    def _owned_files(self, root: Path) -> dict[str, bytes]:
-        try:
-            if root.is_symlink() or not root.is_dir():
-                raise ValueError()
-            files = {}
-            directories = set()
-            for entry in root.rglob("*"):
-                mode = entry.lstat().st_mode
-                if entry.is_symlink() or not (stat.S_ISREG(mode) or stat.S_ISDIR(mode)):
+    @contextmanager
+    def _owned_files(self, root: Path, parent: int | None = None):
+        with ExitStack() as opened:
+            def open_directory(path, directory):
+                descriptor = os.open(path, DIRECTORY_FLAGS, dir_fd=directory)
+                opened.callback(os.close, descriptor)
+                return descriptor
+
+            try:
+                # Links auf Paket- und Unterordnerebene werden nicht verfolgt.
+                # Die geprüften Deskriptoren bleiben bis zum Entfernen geöffnet.
+                directories = {Path("."): open_directory(root if parent is None else root.name, parent)}
+                allowed = CURRENT_FILES | {RECEIPT}
+                parents = _directories(allowed)
+                pending = [Path(".")]
+                names = set()
+                while pending:
+                    folder = pending.pop()
+                    descriptor = directories[folder]
+                    with os.scandir(descriptor) as entries:
+                        for entry in entries:
+                            relative = folder / entry.name
+                            if relative in parents and entry.is_dir(follow_symlinks=False):
+                                directories[relative] = open_directory(entry.name, descriptor)
+                                pending.append(relative)
+                            elif relative.as_posix() in allowed and entry.is_file(follow_symlinks=False):
+                                names.add(relative.as_posix())
+                            else:
+                                raise ValueError()
+                if (names not in (BASE_FILES | {RECEIPT}, allowed)
+                        or directories.keys() != _directories(names) | {Path(".")}):
                     raise ValueError()
-                name = str(entry.relative_to(root))
-                if stat.S_ISDIR(mode):
-                    directories.add(Path(name))
-                else:
-                    if entry.stat().st_size > 1024 * 1024:
-                        raise ValueError()
-                    files[name] = entry.read_bytes()
-            receipt = json.loads(files[RECEIPT])
-            if (set(receipt) != {"schema", "owner", "files"} or type(receipt["schema"]) is not int
-                    or receipt["schema"] != 1 or receipt["owner"] != BUNDLE_ID
-                    or set(receipt["files"]) not in (BASE_FILES, BASE_FILES | set(SERVICE_STRINGS.values()))
-                    or directories != _directories(files)
-                    or set(files) != {*receipt["files"], RECEIPT}
-                    or any(hashlib.sha256(files[name]).hexdigest() != digest for name, digest in receipt["files"].items())):
-                raise ValueError()
-            return files
-        except (ValueError, KeyError, TypeError, UnicodeError, OSError) as error:
-            raise ValueError(tr("Die vorhandene Schnellaktion ist fremd oder wurde geändert; sie bleibt erhalten.")) from error
+                files = {}
+                for name in names:
+                    relative = Path(name)
+                    files[name] = _read_workflow_file(directories[relative.parent], relative.name)
+                receipt = json.loads(files[RECEIPT])
+                if (not isinstance(receipt, dict) or set(receipt) != {"schema", "owner", "files"}
+                        or type(receipt["schema"]) is not int
+                        or receipt["schema"] != 1 or receipt["owner"] != BUNDLE_ID
+                        or not isinstance(receipt["files"], dict) or set(receipt["files"]) != names - {RECEIPT}
+                        or any(hashlib.sha256(files[name]).hexdigest() != digest
+                               for name, digest in receipt["files"].items())):
+                    raise ValueError()
+            except (ValueError, KeyError, TypeError, RecursionError, OSError) as error:
+                raise ValueError(tr("Die vorhandene Schnellaktion ist fremd oder wurde geändert; sie bleibt erhalten.")) from error
+            yield files, directories
 
     def _lock(self):
         self.services.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -155,11 +202,11 @@ class FinderAction:
         verify_installed_app()
         with self._lock():
             if self.path.exists() or self.path.is_symlink():
-                existing = self._owned_files(self.path)
-                if SERVICE_STRINGS["en"] not in existing:
-                    return tr("Die bisherige Schnellaktion ist nur auf Deutsch verfügbar. "
-                              "Für beide Sprachen die Aktion entfernen und erneut einrichten.")
-                return tr("Die JPEGdrop-Schnellaktion ist bereits eingerichtet.")
+                with self._owned_files(self.path) as (existing, _):
+                    if SERVICE_STRINGS["en"] not in existing:
+                        return tr("Die bisherige Schnellaktion ist nur auf Deutsch verfügbar. "
+                                  "Für beide Sprachen die Aktion entfernen und erneut einrichten.")
+                    return tr("Die JPEGdrop-Schnellaktion ist bereits eingerichtet.")
             temporary = Path(tempfile.mkdtemp(prefix=".jpegdrop-finder-", dir=self.services))
             try:
                 files = workflow_files()
@@ -180,23 +227,31 @@ class FinderAction:
         with self._lock():
             if not self.path.exists() and not self.path.is_symlink():
                 return tr("Die JPEGdrop-Schnellaktion ist nicht eingerichtet.")
-            original = self._owned_files(self.path)
-            temporary = Path(tempfile.mkdtemp(prefix=".jpegdrop-finder-", dir=self.services))
-            moved = temporary / WORKFLOW_NAME
-            try:
-                rename_exclusive(self.path, moved)
+            with self._owned_files(self.path) as (original, initial_directories):
+                temporary = Path(tempfile.mkdtemp(prefix=".jpegdrop-finder-", dir=self.services))
+                moved = temporary / WORKFLOW_NAME
                 try:
-                    if self._owned_files(moved) != original:
-                        raise ValueError(tr("Die Schnellaktion wurde inzwischen geändert; sie bleibt erhalten."))
-                except (ValueError, OSError):
-                    rename_exclusive(moved, self.path)
-                    raise
-                for name in original:
-                    (moved / name).unlink()
-                for folder in sorted(_directories(original), reverse=True):
-                    (moved / folder).rmdir()
-                moved.rmdir()
-            finally:
-                if not moved.exists():
-                    temporary.rmdir()
+                    with ExitStack() as opened:
+                        parent = os.open(temporary, DIRECTORY_FLAGS)
+                        opened.callback(os.close, parent)
+                        rename_exclusive(self.path, moved)
+                        removing = False
+                        try:
+                            with self._owned_files(moved, parent) as (files, directories):
+                                _verify_unchanged(moved.name, parent, original, initial_directories,
+                                                 files, directories)
+                                removing = True
+                                for name in files:
+                                    relative = Path(name)
+                                    os.unlink(relative.name, dir_fd=directories[relative.parent])
+                                for folder in sorted(_directories(files), reverse=True):
+                                    os.rmdir(folder.name, dir_fd=directories[folder.parent])
+                                os.rmdir(moved.name, dir_fd=parent)
+                        except (ValueError, OSError):
+                            if not removing:
+                                rename_exclusive(moved, self.path)
+                            raise
+                finally:
+                    if not os.path.lexists(moved):
+                        temporary.rmdir()
         return tr("JPEGdrop-Schnellaktion entfernt.")

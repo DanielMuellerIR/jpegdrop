@@ -1,14 +1,17 @@
 """Schnellaktionsschutz ausschließlich mit temporären Services-Verzeichnissen."""
 import fcntl
+import hashlib
 import json
 import os
 from pathlib import Path
 import plistlib
+import shutil
 import subprocess
 from unittest.mock import patch
 
 import pytest
 
+from app import finder_action
 from app.finder_action import FinderAction, SCRIPT, WORKFLOW_NAME, verify_installed_app, rename_exclusive
 
 
@@ -55,12 +58,96 @@ def test_modified_foreign_unknown_and_symlink_workflows_survive(action, tmp_path
     assert other.path.is_symlink() and target.read_bytes() == b'foreign'
 
 
-def test_extra_files_and_directories_are_preserved(action):
+def test_extra_directories_are_rejected_before_descent(action):
     action.install()
     extra = action.path / 'Manual'; extra.mkdir(); (extra / 'data').write_bytes(b'manual')
-    with pytest.raises(ValueError):
+    scanned = []
+    real_scandir = os.scandir
+
+    def scan(descriptor):
+        scanned.append(os.fstat(descriptor))
+        return real_scandir(descriptor)
+
+    with patch("os.scandir", side_effect=scan), pytest.raises(ValueError):
         action.remove()
+    assert not any(os.path.samestat(extra.stat(), identity) for identity in scanned)
     assert (extra / 'data').read_bytes() == b'manual'
+
+
+def test_directory_change_during_read_prevents_deletion(action, tmp_path):
+    action.install()
+    other = tmp_path / "other"
+    other.mkdir()
+    original = (action.path / "Contents/document.wflow").read_bytes()
+    actual_stat = os.stat
+    actual_read = finder_action._read_workflow_file
+    relocated_read = False
+
+    def read(directory, name):
+        nonlocal relocated_read
+        if not action.path.exists():
+            relocated_read = True
+        return actual_read(directory, name)
+
+    def stat_after_read(path, *args, **kwargs):
+        if relocated_read and path == "Contents" and kwargs.get("dir_fd") is not None:
+            # Modelliert eine neue Verzeichnisidentität nach dem Paket-Scan.
+            return actual_stat(other)
+        return actual_stat(path, *args, **kwargs)
+
+    with (patch.object(finder_action, "_read_workflow_file", side_effect=read),
+          patch("os.stat", side_effect=stat_after_read),
+          patch("os.unlink", wraps=os.unlink) as unlink,
+          pytest.raises(ValueError, match="inzwischen geändert")):
+        action.remove()
+    assert relocated_read
+    unlink.assert_not_called()
+    assert (action.path / "Contents/document.wflow").read_bytes() == original
+
+
+def test_extra_file_is_not_read(action):
+    action.install()
+    extra = action.path / "Contents/manual.txt"
+    extra.write_bytes(b"keep")
+    with patch("os.open", wraps=os.open) as opened, \
+            patch.object(Path, "open", autospec=True, side_effect=Path.open) as streams, pytest.raises(ValueError):
+        action.remove()
+    assert extra.name not in [Path(call.args[0]).name
+                              for call in opened.call_args_list + streams.call_args_list]
+    assert extra.read_bytes() == b"keep"
+
+
+def test_oversized_workflow_file_is_rejected_even_with_matching_receipt(action):
+    action.install()
+    name = "Contents/document.wflow"
+    payload = b"x" * (1024 * 1024 + 1)
+    (action.path / name).write_bytes(payload)
+    receipt = action.path / "Contents/jpegdrop-receipt.json"
+    data = json.loads(receipt.read_bytes())
+    data["files"][name] = hashlib.sha256(payload).hexdigest()
+    receipt.write_text(json.dumps(data))
+    with pytest.raises(ValueError, match="fremd oder wurde geändert"):
+        action.remove()
+    assert (action.path / name).read_bytes() == payload
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_invalid_receipt_file_list_preserves_workflow(action, legacy):
+    action.install()
+    contents = action.path / "Contents"
+    receipt = contents / "jpegdrop-receipt.json"
+    data = json.loads(receipt.read_bytes())
+    if legacy:
+        shutil.rmtree(contents / "Resources")
+        data["files"] = ["Contents/Info.plist", "Contents/document.wflow"]
+    else:
+        data["files"] = list(data["files"])
+    for invalid in (data, list(data)):
+        receipt.write_text(json.dumps(invalid))
+        for operation in (action.install, action.remove):
+            with pytest.raises(ValueError, match="fremd oder wurde geändert"):
+                operation()
+            assert json.loads(receipt.read_bytes()) == invalid
 
 
 def test_concurrent_install_cannot_replace_even_empty_foreign_directory(tmp_path):
@@ -125,7 +212,6 @@ def test_localized_service_titles_and_receipt_protection(action):
 
 
 def test_original_workflow_can_still_be_removed(action):
-    import hashlib
     contents = action.path / "Contents"
     contents.mkdir(parents=True)
     files = {"Contents/Info.plist": b"old info", "Contents/document.wflow": b"old workflow"}

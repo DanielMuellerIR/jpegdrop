@@ -59,6 +59,17 @@ class InputPlanTests(unittest.TestCase):
                          {str(output / "source"), str(output / "source/nested")})
         self.assertTrue(old.exists())
 
+    def test_root_directory_has_a_language_independent_output_name(self):
+        image = self.image(self.source / "a.png")
+        output = self.root / "out"
+        options = InventoryOptions(False, "directory", str(output))
+        for language in ("de", "en"):
+            # Nur die Testdatei als Fund unter / liefern, nie das Volume durchsuchen.
+            with patch("app.i18n.LANGUAGE", language), os.scandir(self.source) as entries, \
+                    patch("app.input_plan.os.scandir", return_value=entries):
+                entry, = inventory_inputs(["/"], options).entries
+            self.assertEqual(Path(entry.output_directory), output / "Bilder" / image.parent.relative_to("/"))
+
     def test_target_alias_inside_source_is_also_excluded(self):
         first = self.image(self.source / "a.png")
         target = self.source / "out"; self.image(target / "previous.png")

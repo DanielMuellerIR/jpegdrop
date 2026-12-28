@@ -28,6 +28,11 @@ def collect(repo: Path, app: Path) -> dict:
     target = app / "Contents/Resources/Licenses"
     shutil.copytree(repo / "licenses", target, dirs_exist_ok=True)
     shutil.copyfile(repo / "LICENSE", target / "JPEGdrop-MIT.txt")
+    overview = target / "README.md"
+    overview.write_text(
+        overview.read_text(encoding="utf-8").replace("](../LICENSE)", "](JPEGdrop-MIT.txt)"),
+        encoding="utf-8",
+    )
     for package, prefix in [("Pillow", "Pillow"), ("pi-heif", "pi-heif")]:
         distribution = importlib.metadata.distribution(package)
         files = [f for f in distribution.files or [] if "/licenses/" in str(f)]

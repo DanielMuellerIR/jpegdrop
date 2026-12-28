@@ -105,7 +105,8 @@ def inventory_inputs(paths: list[str] | tuple[str, ...], options: InventoryOptio
         else:
             base = Path(options.output_directory)
             if root is not None:
-                base /= root.name or tr("Bilder")
+                # Auch für / muss der Zielpfad einen Sprachwechsel überstehen.
+                base /= root.name or "Bilder"
         return str(base / path.relative_to(root).parent) if root is not None else str(base)
 
     def add(path: Path, root: Path | None, metadata: os.stat_result | None):

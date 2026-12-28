@@ -11,7 +11,8 @@ static void requirePythonStatus(PyStatus status) {
 int main(int argc, char **argv) {
     @autoreleasepool {
         // Nur die erste Sprache entscheidet. Sonst wählt AppKit bei (fr, de, en)
-        // Deutsch. Die Argument-Domain gilt nur für diesen Prozess.
+        // Deutsch. Vor dem ersten Bundle-Zugriff setzen, denn Foundation
+        // merkt sich die Sprachwahl. Die Argument-Domain gilt nur im Prozess.
         NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
         NSString *first = [defaults stringArrayForKey:@"AppleLanguages"].firstObject;
         BOOL german = [[[NSLocale localeWithLocaleIdentifier:first ?: @"en"] languageCode] isEqualToString:@"de"];

@@ -37,6 +37,7 @@ from __future__ import annotations
 import argparse
 import ctypes
 import errno
+import importlib.util
 import io
 import json
 import os
@@ -62,7 +63,7 @@ from app.avif_encoder import Color16, ColorDecoderUnavailable, prepare_color
 from app.input_plan import (IMAGE_EXTENSIONS, InventoryOptions, InputEntry,
                             inventory_inputs, MAX_IMAGES)
 
-__version__ = "2.13.2"
+__version__ = "2.13.3"
 
 # HEIC/HEIF-Decoder bei Pillow registrieren (für iPhone-Aufnahmen).
 # Optional gehalten: fehlt das Paket, läuft alles außer HEIC weiter.
@@ -1351,13 +1352,35 @@ def save_settings(settings: dict) -> None:
 # ===========================================================================
 # CLI
 # ===========================================================================
+@cache
+def _cli_argparse():
+    # argparse bindet gettext auf Modulebene. Eine eigene Modulinstanz hält
+    # JPEGdrops Sprachwahl von anderen Parsern im selben Prozess getrennt.
+    from app import i18n
+    from app.english import ARGPARSE
+    spec = argparse.__spec__
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    keys = {english: german for german, english in ARGPARSE.items()}
+    module._ = lambda message: i18n.tr(keys[message]) if message in keys else message
+    return module
+
+
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
+    cli = _cli_argparse()
+
+    def integer(value: str) -> int:
+        try:
+            return int(value)
+        except ValueError:
+            raise cli.ArgumentTypeError(tr("ungültige Ganzzahl: {0!r}", value)) from None
+
+    parser = cli.ArgumentParser(
         prog="jpegdrop",
         description=tr("Erzeugt neben jedem Bild ein platzsparendes, metadatenfreies JPG/PNG/AVIF/HEIC/JXL/WebP."),
     )
     parser.add_argument("--version", action="version", version=f"jpegdrop {__version__}")
-    parser.add_argument("paths", nargs="*", help=tr("Bilddateien (HEIC/PNG/JPG/TIFF/WEBP/AVIF ...)"))
+    parser.add_argument("paths", nargs="*", metavar=tr("Pfade"), help=tr("Bilddateien (HEIC/PNG/JPG/TIFF/WEBP/AVIF ...)"))
     parser.add_argument("--input-plan", type=Path, help=tr("JSON-Eingabeplan mit absoluten source/output_directory-Pfaden; ersetzt Positionsargumente."))
     parser.add_argument("--profile", metavar="NAME", help=tr("Benanntes Profil als Basis; explizite Bild-/Ablageflags haben Vorrang."))
     parser.add_argument("--list-profiles", action="store_true", help=tr("Profilnamen auflisten (mit --json einschließlich Optionen)."))
@@ -1372,8 +1395,8 @@ def build_parser() -> argparse.ArgumentParser:
     target.add_argument("--output-dir", type=Path, help=tr("Zielordner; bei Ordner-Eingaben Quellstruktur unter dem Wurzelnamen erhalten."))
     target.add_argument("--output-subdir", help=tr("Ausgabe-Unterordner unter der jeweiligen Quelle."))
     target.add_argument("--beside", action="store_true", help=tr("Neben der Quelle ablegen, auch bei anders gespeicherter Zielablage."))
-    parser.add_argument("--max-edge", type=int, metavar=tr("PIXEL"), help=tr("Längere Kante begrenzen, niemals vergrößern; 0 = Originalgröße."))
-    parser.add_argument("--preserve-finder-tags", action=argparse.BooleanOptionalAction,
+    parser.add_argument("--max-edge", type=integer, metavar=tr("PIXEL"), help=tr("Längere Kante begrenzen, niemals vergrößern; 0 = Originalgröße."))
+    parser.add_argument("--preserve-finder-tags", action=cli.BooleanOptionalAction,
                         help=tr("Finder-Tags auf die Ausgabedatei übertragen."))
     alpha = parser.add_mutually_exclusive_group()
     alpha.add_argument("--preserve-alpha", dest="preserve_alpha", action="store_true", default=None,
@@ -1386,7 +1409,7 @@ def build_parser() -> argparse.ArgumentParser:
     shrink.add_argument("--target-resize", dest="allow_target_resize", action="store_true", default=None,
                         help=tr("Für das Größenlimit zusätzlich bis zur Mindestkante verkleinern."))
     shrink.add_argument("--no-target-resize", dest="allow_target_resize", action="store_false")
-    parser.add_argument("--target-min-edge", type=int, help=tr("Mindestkante der optionalen zusätzlichen Verkleinerung."))
+    parser.add_argument("--target-min-edge", type=integer, help=tr("Mindestkante der optionalen zusätzlichen Verkleinerung."))
     parser.add_argument(
         "-c",
         "--codec",
@@ -1402,7 +1425,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "-q",
         "--quality",
-        type=int,
+        type=integer,
         metavar="0-100",
         help=tr("(Legacy) Feste JPEG-Qualität. Wenn gesetzt, wird Codec auf 'jpeg' und "
              "Preset auf 'auto' gezwungen. Besser: --codec jpeg --preset auto."),
@@ -1525,8 +1548,10 @@ def main(argv: list[str] | None = None) -> int:
                 if settings["preset"] in valid
                 else codec.default_preset
             )
-        # Preset-Existenz prüfen (gibt auch saubere Fehlermeldung)
-        preset_name = get_preset(codec, preset_name).name
+        try:
+            preset_name = get_preset(codec, preset_name).name
+        except SystemExit as error:
+            parser.error(str(error))
 
     if args.preserve_alpha and codec.name == "jpeg":
         parser.error(tr("JPEG kann keine Transparenz erhalten. PNG, AVIF, HEIC, JPEG XL oder WebP wählen."))

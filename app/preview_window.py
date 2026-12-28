@@ -8,7 +8,7 @@ import objc
 
 import jpegdrop
 from app.i18n import tr
-from app.profiles import ProfileStore, active_profile, apply_profile
+from app.profiles import ProfileStore, active_profile, apply_profile, size_summary
 
 
 class ComparisonView(A.NSView):
@@ -217,14 +217,11 @@ class PreviewWindowController(F.NSObject):
             self._generation = self.manager.request(self._source, settings, profile.display_name if profile else None)
             codec = jpegdrop.get_codec(settings["codec"])
             preset = jpegdrop.get_preset(codec, settings["preset"])
-            edge = f"max. {settings['max_edge']} px" if settings["max_edge"] else tr("Originalmaße")
-            limit = tr(" · max. {0} Byte", settings['target_bytes']) if settings["target_bytes"] else ""
             alpha = tr("Alpha erhalten") if settings["preserve_alpha"] else tr("Hintergrund {0}", settings['background'])
             destination = {"beside": tr("neben der Quelle"), "subfolder": tr("Unterordner {0}", settings['output_subdir']),
                            "directory": settings["output_directory"]}[settings["output_mode"]]
-            resize = (tr(" · weiter verkleinern bis {0} px", settings['minimum_target_edge'])
-                      if settings["target_bytes"] and settings["allow_target_resize"] else "")
-            self._summary.setStringValue_(tr("{0} · {1} · {2}{3}{4}\n{5} · Ausgabe: {6}", codec.label, preset.label, edge, limit, resize, alpha, destination))
+            self._summary.setStringValue_(tr("{0} · {1} · {2}\n{3} · Ausgabe: {4}",
+                                             codec.label, preset.label, size_summary(settings), alpha, destination))
             self._status.setStringValue_(tr("Vorschau wird berechnet … Quellen und Zielablage bleiben unverändert."))
         except (ValueError, OSError) as error:
             self.manager.cancel()
